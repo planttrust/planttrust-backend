@@ -4,3 +4,82 @@
 // Add M5's models here in Sprint 1 (audit trail, Merkle batches, Trust Index,
 // Trust Index components). Other modules never read these tables directly: they call
 // auditService or trustIndexService in src/modules/m5-audit/m5.service.ts.
+
+enum AnchorStatus {
+  pending
+  anchored
+}
+
+enum AnchorEventType {
+  GENESIS
+  PROJECT_REGISTERED
+  DOCUMENT_UPLOADED
+  KYC_DECISION
+  INVESTMENT_CREATED
+  ESCROW_STATE_CHANGED
+  OWNERSHIP_TRANSFER
+  PROGRESS_REPORT
+  CERTIFICATE
+  SCAM_FLAG
+}
+
+model AuditTrail {
+  id          String          @id @default(uuid())
+  type        AnchorEventType
+  refId       String
+  hash        String          @unique
+  status      AnchorStatus    @default(pending)
+  txHash      String?
+  ledgerIndex BigInt?
+  anchoredAt  DateTime?
+  createdAt   DateTime        @default(now())
+
+  merkleBatchId String?
+  leafIndex     Int?
+  merkleBatch   MerkleBatch? @relation(fields: [merkleBatchId], references: [id], onDelete: Restrict)
+
+  @@index([refId])
+  @@index([status])
+  @@unique([merkleBatchId, leafIndex])
+  @@map("audit_record")
+}
+
+model MerkleBatch {
+  id          String       @id @default(uuid())
+  merkleRoot  String
+  leafCount   Int
+  status      AnchorStatus @default(pending)
+  txHash      String?
+  ledgerIndex BigInt?
+  anchoredAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  auditRecords AuditTrail[]
+
+  @@index([status])
+  @@map("merkle_batch")
+}
+
+model TrustIndex {
+  id        String   @id @default(uuid())
+  companyId String   @unique
+  score     Decimal  @db.Decimal(5, 2)
+  updatedAt DateTime @updatedAt
+
+  components TrustIndexComponent[]
+
+  @@map("trust_index")
+}
+
+model TrustIndexComponent {
+  id           String  @id @default(uuid())
+  trustIndexId String
+  name         String
+  score        Decimal @db.Decimal(5, 2)
+  weight       Decimal @db.Decimal(5, 4)
+
+  trustIndex TrustIndex @relation(fields: [trustIndexId], references: [id], onDelete: Cascade)
+
+  @@unique([trustIndexId, name])
+  @@map("trust_index_components")
+}
