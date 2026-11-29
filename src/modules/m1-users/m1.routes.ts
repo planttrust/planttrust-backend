@@ -13,7 +13,14 @@ import { userService } from './m1.service';
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const name = z.string().trim().min(2).max(100);
-const newPassword = z.string().min(8).max(72);
+// bcrypt only uses the first 72 bytes, and Sinhala / Tamil letters are 3 bytes each.
+const newPassword = z
+  .string()
+  .min(8)
+  .max(72)
+  .refine((p) => Buffer.byteLength(p, 'utf8') <= 72, {
+    message: 'Password is too long (max 72 bytes)',
+  });
 
 const companyDetails = z.object({
   companyName: z.string().trim().min(2).max(200),

@@ -118,6 +118,16 @@ describe('m1-users', () => {
       const res = await register({ ...investorBody, email: emailFor('short'), password: 'short' });
       expect(res.status).toBe(400);
     });
+
+    it('rejects a password over 72 bytes, even when it is under 72 characters (400)', async () => {
+      const sinhala = 'ශ්‍රීලංකා'.repeat(4); // well under 72 characters, but over 72 bytes in UTF-8
+      expect(sinhala.length).toBeLessThan(72);
+      expect(Buffer.byteLength(sinhala, 'utf8')).toBeGreaterThan(72);
+
+      const res = await register({ ...investorBody, email: emailFor('long'), password: sinhala });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
   });
 
   describe('POST /login', () => {
