@@ -1,7 +1,23 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
+import { projectService, type ProjectSummary } from '../m4-geofencing/m4.service';
 import { escrowService, toListing } from './m2.service';
+
+const sampleProject: ProjectSummary = {
+  id: 'project-1',
+  companyId: 'company-1',
+  title: 'Tea Plantation',
+  location: 'Nuwara Eliya',
+  fundingGoal: 1000000,
+  status: 'open',
+  district: 'Nuwara Eliya',
+  cropType: 'Tea',
+  photoUrl: 'https://example.com/tea.jpg',
+  expectedReturnPct: 12,
+  durationMonths: 24,
+  anchorId: 'anchor-123',
+};
 
 describe('m2-marketplace', () => {
   it('GET /api/marketplace/health returns ok', async () => {
@@ -11,29 +27,61 @@ describe('m2-marketplace', () => {
     expect(res.body).toEqual({ module: 'm2-marketplace', status: 'ok' });
   });
 
-  it('GET /api/marketplace/listings returns an array', async () => {
+  it('GET /api/marketplace/listings returns mapped marketplace projects', async () => {
+    vi.spyOn(projectService, 'listOpen').mockResolvedValue([
+      sampleProject,
+      {
+        ...sampleProject,
+        id: 'project-2',
+        title: 'Cinnamon Plantation',
+        status: 'funded',
+      },
+    ]);
+
     const res = await request(createApp()).get('/api/marketplace/listings');
 
     expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body).toHaveLength(2);
+    expect(res.body[0]).toMatchObject({
+      projectId: 'project-1',
+      title: 'Tea Plantation',
+      crop: 'Tea',
+      status: 'open',
+    });
+    expect(res.body[1]).toMatchObject({
+      projectId: 'project-2',
+      title: 'Cinnamon Plantation',
+      status: 'funded',
+    });
+    expect(res.body[0]).not.toHaveProperty('companyId');
+  });
+
+  it('GET /api/marketplace/listings/:projectId returns project details', async () => {
+    vi.spyOn(projectService, 'getById').mockResolvedValue(sampleProject);
+
+    const res = await request(createApp()).get('/api/marketplace/listings/project-1');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      projectId: 'project-1',
+      title: 'Tea Plantation',
+      crop: 'Tea',
+      status: 'open',
+    });
+    expect(res.body).not.toHaveProperty('companyId');
+  });
+
+  it('GET /api/marketplace/listings/:projectId returns 404 when project does not exist', async () => {
+    vi.spyOn(projectService, 'getById').mockResolvedValue(null);
+
+    const res = await request(createApp()).get('/api/marketplace/listings/unknown-project');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
   it('converts an M4 project into a public M2 listing', () => {
-    const project = {
-      id: 'project-1',
-      title: 'Tea Plantation',
-      location: 'Nuwara Eliya',
-      district: 'Nuwara Eliya',
-      cropType: 'Tea',
-      fundingGoal: 1000000,
-      expectedReturnPct: 12,
-      durationMonths: 24,
-      photoUrl: 'https://example.com/tea.jpg',
-      status: 'open' as const,
-      anchorId: 'anchor-123',
-    };
-
-    const result = toListing(project);
+    const result = toListing(sampleProject);
 
     expect(result).toEqual({
       projectId: 'project-1',
@@ -55,21 +103,15 @@ describe('m2-marketplace', () => {
   });
 
   it('converts a funded M4 project into a public M2 listing', () => {
-    const project = {
+    const result = toListing({
+      ...sampleProject,
       id: 'project-2',
       title: 'Kandy Cinnamon Plantation',
-      location: 'Kandy',
-      district: 'Kandy',
       cropType: 'Cinnamon',
-      fundingGoal: 2000000,
-      expectedReturnPct: 15,
-      durationMonths: 36,
+      status: 'funded',
       photoUrl: null,
-      status: 'funded' as const,
       anchorId: null,
-    };
-
-    const result = toListing(project);
+    });
 
     expect(result.status).toBe('funded');
     expect(result.fundedAmount).toBe(0);

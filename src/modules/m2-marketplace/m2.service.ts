@@ -1,24 +1,27 @@
 // Module 2 – Investor Marketplace & Escrow
 // Owner: M2
 
-/**
- * Public project information required from M4.
- * This interface must be aligned with the updated M4 contract.
- */
-interface M4Project {
-  id: string;
-  title: string;
-  location: string;
-  district: string;
-  cropType: string;
-  fundingGoal: number;
-  expectedReturnPct: number;
-  durationMonths: number;
-  photoUrl: string | null;
-  status: 'open' | 'funded';
-  anchorId: string | null;
-}
+import type { ProjectSummary } from '../m4-geofencing/m4.service';
+import { projectService } from '../m4-geofencing/m4.service';
 
+type M4Project = Omit<
+  Pick<
+    ProjectSummary,
+    | 'id'
+    | 'title'
+    | 'location'
+    | 'district'
+    | 'cropType'
+    | 'fundingGoal'
+    | 'expectedReturnPct'
+    | 'durationMonths'
+    | 'photoUrl'
+    | 'anchorId'
+  >,
+  never
+> & {
+  status: 'open' | 'funded';
+};
 export interface Listing {
   projectId: string;
   title: string;
@@ -37,9 +40,6 @@ export interface Listing {
   certificateStatus: 'active' | 'revoked' | 'none';
 }
 
-/**
- * Converts an M4 project into a public M2 marketplace listing.
- */
 function toListing(project: M4Project): Listing {
   return {
     projectId: project.id,
@@ -60,6 +60,11 @@ function toListing(project: M4Project): Listing {
   };
 }
 
+function isMarketplaceProject(
+  project: ProjectSummary,
+): project is ProjectSummary & { status: 'open' | 'funded' } {
+  return project.status === 'open' || project.status === 'funded';
+}
 export interface EscrowReleaseResult {
   projectId: string;
   reportId: string;
@@ -70,8 +75,20 @@ export interface EscrowReleaseResult {
 export const listingService = {
   /** Open and funded projects for the marketplace and M3 assistant. */
   async list(): Promise<Listing[]> {
-    // TODO: Connect to M4 projectService.listOpen() after its contract update.
-    return [];
+    const projects = await projectService.listOpen();
+
+    return projects.filter(isMarketplaceProject).map(toListing);
+  },
+
+  /** One public marketplace listing, or null if unavailable. */
+  async getById(projectId: string): Promise<Listing | null> {
+    const project = await projectService.getById(projectId);
+
+    if (!project || !isMarketplaceProject(project)) {
+      return null;
+    }
+
+    return toListing(project);
   },
 };
 
@@ -83,5 +100,4 @@ export const escrowService = {
   },
 };
 
-// Exported for unit testing.
 export { toListing };

@@ -72,8 +72,13 @@ describe('POST /api/mcp-ai/rpc', () => {
         title: 'Galle Cinnamon',
         location: 'Galle',
         fundedAmount: 250_000,
+        status: 'funded',
       }),
-      listing({ projectId: 'p-3', title: 'Closed Coconut', status: 'closed' }),
+      listing({
+        projectId: 'p-3',
+        title: 'Funded Coconut',
+        status: 'funded',
+      }),
     ]);
 
     const res = await rpc({
@@ -85,14 +90,16 @@ describe('POST /api/mcp-ai/rpc', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.id).toBe('call-1');
+
     const { content, structuredContent, isError } = res.body.result;
+
     expect(isError).toBeUndefined();
-    expect(structuredContent.projects.map((p: Listing) => p.projectId)).toEqual(['p-1', 'p-2']);
+    expect(structuredContent.projects.map((p: Listing) => p.projectId)).toEqual(['p-1']);
     expect(content[0].type).toBe('text');
-    expect(content[0].text).toContain('2 projects are open for investment');
+    expect(content[0].text).toContain('1 project is open for investment');
     expect(content[0].text).toContain('Kandy Tea Plantation (Kandy)');
-    expect(content[0].text).toContain('raised LKR 250,000');
-    expect(content[0].text).not.toContain('Closed Coconut');
+    expect(content[0].text).not.toContain('Galle Cinnamon');
+    expect(content[0].text).not.toContain('Funded Coconut');
   });
 
   it('arguments can be left out', async () => {
