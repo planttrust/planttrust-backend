@@ -410,6 +410,55 @@
               }
             }
           ]
+        },
+        {
+          "name": "Verify audit hash",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/audit/verify/{{auditHash}}",
+            "description": "Public. Set auditHash to a stored lowercase audit hash. Reports the PostgreSQL record status. Sprint 1 does not independently verify XRPL transactions."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns the requested hash and stored status', () => {",
+                  "  pm.expect(body.hash).to.equal(pm.variables.get('auditHash'));",
+                  "  pm.expect(body.status).to.be.oneOf(['pending', 'anchored']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Regulator dashboard",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/audit/dashboard",
+            "description": "Regulator only. Log in as a regulator with M1 Users → Login so Postman sends the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns both audit counts and an empty Sprint 1 companies array', () => {",
+                  "  pm.expect(body.anchoredEvents).to.be.a('number');",
+                  "  pm.expect(body.pendingAnchors).to.be.a('number');",
+                  "  pm.expect(body.companies).to.deep.equal([]);",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     }
@@ -417,6 +466,10 @@
   "variable": [
     {
       "key": "projectId",
+      "value": ""
+    },
+    {
+      "key": "auditHash",
       "value": ""
     }
   ]
