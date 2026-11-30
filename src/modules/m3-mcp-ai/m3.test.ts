@@ -1,12 +1,34 @@
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import { signToken } from '../../shared/auth';
+import { prisma } from '../../shared/prisma';
 import { listingService, type Listing } from '../m2-marketplace/m2.service';
+import { chooseTool, HELP_REPLY } from './m3.chat';
 import { scamService } from './m3.service';
 
 const app = createApp();
 const token = signToken({ id: 'test-m3-investor', role: 'investor' });
+
+// Unique ids per run, so chat tests never clash with seed data or each other.
+const chatUserA = `test-m3-chat-a-${randomUUID()}`;
+const chatUserB = `test-m3-chat-b-${randomUUID()}`;
+const tokenA = signToken({ id: chatUserA, role: 'investor' });
+const tokenB = signToken({ id: chatUserB, role: 'company' });
+
+const sendChat = (body: unknown, authToken = tokenA) =>
+  request(app)
+    .post('/api/mcp-ai/chat')
+    .set('Authorization', `Bearer ${authToken}`)
+    .send(body as object);
+
+afterAll(async () => {
+  await prisma.chatbotConversation.deleteMany({
+    where: { userId: { in: [chatUserA, chatUserB] } },
+  });
+  await prisma.$disconnect();
+});
 
 const rpc = (body: unknown) =>
   request(app)
@@ -195,5 +217,117 @@ describe('POST /api/mcp-ai/rpc', () => {
       .send('{"jsonrpc": "2.0",');
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_JSON');
+  });
+});
+
+describe('chooseTool (Sprint 1 keyword rules)', () => {
+  it.each(['Which projects are open?', 'what can I invest in', 'show available listings'])(
+    'picks list_open_projects for "%s"',
+    (message) => {
+      expect(chooseTool(message)).toBe('list_open_projects');
+    },
+  );
+
+  it.each(['hello', 'what is the weather today?', 'reopening'])(
+    'picks no tool for "%s"',
+    (message) => {
+      expect(chooseTool(message)).toBeNull();
+    },
+  );
+});
+
+describe('POST /api/mcp-ai/chat', () => {
+  it('needs a login', async () => {
+    const res = await request(app).post('/api/mcp-ai/chat').send({ message: 'hi' });
+    expect(res.status).toBe(401);
+  });
+
+  it('answers "which projects are open?" with list_open_projects and starts a conversation', async () => {
+    vi.spyOn(listingService, 'list').mockResolvedValue([
+      listing({ projectId: 'p-1', title: 'Kandy Tea Plantation', location: 'Kandy' }),
+      listing({ projectId: 'p-2', title: 'Closed Coconut', status: 'closed' }),
+    ]);
+
+    const res = await sendChat({ message: '  Which projects are open?  ' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.conversationId).toEqual(expect.any(String));
+    expect(res.body.toolUsed).toBe('list_open_projects');
+    expect(res.body.reply).toContain('1 project is open for investment');
+    expect(res.body.reply).toContain('Kandy Tea Plantation (Kandy)');
+    expect(res.body.data.projects.map((p: Listing) => p.projectId)).toEqual(['p-1']);
+
+    const saved = await prisma.chatbotConversation.findUniqueOrThrow({
+      where: { id: res.body.conversationId },
+    });
+    expect(saved.userId).toBe(chatUserA);
+    expect(saved.messages).toEqual([
+      { role: 'user', text: 'Which projects are open?', at: expect.any(String) },
+      {
+        role: 'assistant',
+        text: res.body.reply,
+        toolUsed: 'list_open_projects',
+        at: expect.any(String),
+      },
+    ]);
+  });
+
+  it('gives a help reply with no tool for other questions', async () => {
+    const res = await sendChat({ message: 'hello' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ reply: HELP_REPLY, toolUsed: null, data: null });
+  });
+
+  it('adds to an existing conversation', async () => {
+    const first = await sendChat({ message: 'hello' });
+    vi.spyOn(listingService, 'list').mockResolvedValue([]);
+    const second = await sendChat({
+      message: 'which projects are open?',
+      conversationId: first.body.conversationId,
+    });
+
+    expect(second.status).toBe(200);
+    expect(second.body.conversationId).toBe(first.body.conversationId);
+    expect(second.body.reply).toBe('No projects are open for investment right now.');
+
+    const saved = await prisma.chatbotConversation.findUniqueOrThrow({
+      where: { id: first.body.conversationId },
+    });
+    expect((saved.messages as unknown[]).length).toBe(4);
+  });
+
+  it("404 for another user's conversation", async () => {
+    const mine = await sendChat({ message: 'hello' });
+    const res = await sendChat(
+      { message: 'hello', conversationId: mine.body.conversationId },
+      tokenB,
+    );
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('404 for a conversation that does not exist', async () => {
+    const res = await sendChat({ message: 'hello', conversationId: randomUUID() });
+    expect(res.status).toBe(404);
+  });
+
+  it.each([
+    ['an empty message', { message: '   ' }],
+    ['a missing message', {}],
+    ['a message over 1000 characters', { message: 'a'.repeat(1001) }],
+    ['a conversationId that is not a uuid', { message: 'hello', conversationId: 'abc' }],
+  ])('400 VALIDATION_ERROR for %s', async (_case, body) => {
+    const res = await sendChat(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('still replies when M2 fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(listingService, 'list').mockRejectedValue(new Error('M2 is down'));
+    const res = await sendChat({ message: 'which projects are open?' });
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('Sorry, I could not get that information right now.');
+    expect(res.body.data).toBeNull();
   });
 });
