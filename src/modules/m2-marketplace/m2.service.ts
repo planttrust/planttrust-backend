@@ -79,10 +79,7 @@ export const listingService = {
 
 export const escrowService = {
   /** Releases escrowed money after M4 approves a progress report. */
-  async release(
-    projectId: string,
-    reportId: string,
-  ): Promise<EscrowReleaseResult> {
+  async release(projectId: string, reportId: string): Promise<EscrowReleaseResult> {
     // STUB: Real implementation is planned for Sprint 3.
     return { projectId, reportId, status: 'RELEASED', amount: 0 };
   },

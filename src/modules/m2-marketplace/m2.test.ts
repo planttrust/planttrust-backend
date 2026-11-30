@@ -59,9 +59,7 @@ describe('m2-marketplace', () => {
   it('GET /api/marketplace/listings/:projectId returns project details', async () => {
     vi.spyOn(projectService, 'getById').mockResolvedValue(sampleProject);
 
-    const res = await request(createApp()).get(
-      '/api/marketplace/listings/project-1',
-    );
+    const res = await request(createApp()).get('/api/marketplace/listings/project-1');
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -76,9 +74,7 @@ describe('m2-marketplace', () => {
   it('GET /api/marketplace/listings/:projectId returns 404 when project does not exist', async () => {
     vi.spyOn(projectService, 'getById').mockResolvedValue(null);
 
-    const res = await request(createApp()).get(
-      '/api/marketplace/listings/unknown-project',
-    );
+    const res = await request(createApp()).get('/api/marketplace/listings/unknown-project');
 
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
