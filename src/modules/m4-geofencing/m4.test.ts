@@ -217,13 +217,50 @@ describe('m4-geofencing', () => {
   });
 
   describe('projectService (for M2 / M3)', () => {
-    it('listOpen returns open projects but not drafts', async () => {
-      const open = await projectService.listOpen();
-      expect(open.some((p) => p.companyId === companyA)).toBe(true);
-      expect(open.some((p) => p.companyId === companyB)).toBe(false);
-      expect(Object.keys(open[0]).sort()).toEqual(
-        ['companyId', 'fundingGoal', 'id', 'location', 'status', 'title'].sort(),
+    it('listOpen returns open and funded projects but not drafts or completed', async () => {
+      const funded = await register(tokenA, { ...validBody, title: 'Funded project' });
+      const completed = await register(tokenA, { ...validBody, title: 'Completed project' });
+      await prisma.project.update({ where: { id: funded.body.id }, data: { status: 'funded' } });
+      await prisma.project.update({
+        where: { id: completed.body.id },
+        data: { status: 'completed' },
+      });
+
+      const listed = await projectService.listOpen();
+      const ids = listed.map((p) => p.id);
+      expect(listed.some((p) => p.companyId === companyA && p.status === 'open')).toBe(true);
+      expect(ids).toContain(funded.body.id);
+      expect(ids).not.toContain(completed.body.id);
+      expect(listed.some((p) => p.companyId === companyB)).toBe(false);
+      expect(listed.every((p) => p.status === 'open' || p.status === 'funded')).toBe(true);
+    });
+
+    it('listOpen gives the marketplace fields and no documents', async () => {
+      const listed = await projectService.listOpen();
+      const mine = listed.find((p) => p.companyId === companyA)!;
+      expect(Object.keys(mine).sort()).toEqual(
+        [
+          'anchorId',
+          'companyId',
+          'cropType',
+          'district',
+          'durationMonths',
+          'expectedReturnPct',
+          'fundingGoal',
+          'id',
+          'location',
+          'photoUrl',
+          'status',
+          'title',
+        ].sort(),
       );
+      expect(mine).toMatchObject({
+        district: 'Kandy',
+        cropType: 'Tea',
+        expectedReturnPct: 12.5,
+        durationMonths: 36,
+      });
+      expect(JSON.stringify(listed)).not.toContain('example.com/deed.pdf');
     });
 
     it('getById returns a saved project, and null for an unknown id', async () => {

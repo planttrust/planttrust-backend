@@ -1,6 +1,6 @@
 # Contract: m3-mcp-ai
 
-**Owner:** Imesha · **Last updated:** 2026-11-27
+**Owner:** Imesha · **Last updated:** 2026-11-30
 
 M3 runs the PlantTrust assistant. It is an MCP server inside the backend: its tools call other
 modules' service functions, never their tables. In Sprint 1 the assistant answers "which projects
@@ -48,8 +48,10 @@ Planned: `GET /chat/conversations` (Sprint 2), `POST /scam/check` and `POST /sca
 ### `POST /rpc`: the MCP server (JSON-RPC 2.0)
 
 Follows [JSON-RPC 2.0](https://www.jsonrpc.org/specification) and the MCP `tools/list` and
-`tools/call` methods. One request per call (no batches). The HTTP status is always `200`, even
-for JSON-RPC errors; only a missing login returns `401`.
+`tools/call` methods. One request per call (no batches). The HTTP status is `200`, even for
+JSON-RPC errors. Only two cases are plain HTTP errors: a missing login (`401`), and a body that is
+not valid JSON, which the shared error handler answers with `400 INVALID_JSON` before the request
+reaches M3.
 
 **Request**
 
@@ -94,7 +96,6 @@ interface ToolResult {
 
 | Code     | When                                                       |
 | -------- | ---------------------------------------------------------- |
-| `-32700` | The body is not valid JSON                                 |
 | `-32600` | Not a valid JSON-RPC 2.0 request (missing `jsonrpc`, `id`) |
 | `-32601` | Unknown `method`                                           |
 | `-32602` | Unknown tool name, or the `arguments` are invalid          |
@@ -106,24 +107,20 @@ interface ToolResult {
 
 - **Arguments:** none.
 - **Calls:** M2 `listingService.list()`, keeps only `status === 'open'`.
-- **`structuredContent`:** `{ projects: OpenProject[] }`
+- **`structuredContent`:** `{ projects: Listing[] }`, the open listings exactly as M2 returns them
+  (M2's `Listing` type, see `contracts/m2-marketplace.md` 2.1). M3 does not rename or drop
+  fields, so new M2 fields (`district`, `crop`, `expectedReturn`, …) appear here automatically.
+- **`text`:** one line per project, for example:
 
-```ts
-interface OpenProject {
-  projectId: string;
-  title: string;
-  location: string;
-  district: string;
-  crop: string;
-  fundingGoal: number; // LKR
-  fundedAmount: number; // LKR
-  expectedReturn: number; // %
-  duration: number; // months
-}
-```
+  ```text
+  2 projects are open for investment:
+  - Kandy Tea Plantation (Kandy): goal LKR 5,000,000, raised LKR 0
+  - Galle Cinnamon (Galle): goal LKR 3,000,000, raised LKR 250,000
+  ```
 
-- **`text`:** e.g. `"3 projects are open: Kandy Tea Plantation (Kandy), …"`, or
-  `"No projects are open for investment right now."` when the list is empty.
+  or `"No projects are open for investment right now."` when the list is empty.
+
+- **If M2 fails:** the result has `isError: true` and a short apology in `text`.
 
 Planned tools: `get_project_details` (Sprint 2), `get_trust_index` (Sprint 3, calls M5
 `trustIndexService.get()`), `check_project_risk` (Sprint 3).
@@ -223,3 +220,6 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
 - 2026-11-27: Sprint 1 contract: `POST /rpc` (JSON-RPC 2.0, `tools/list`, `tools/call`),
   `list_open_projects` tool, `POST /chat` request and response, the five M3 tables and enums,
   and the `SCAM_FLAG` payload agreed with M5.
+- 2026-11-30: `POST /rpc` and `list_open_projects` are real. Invalid JSON is answered by the
+  shared error handler (`400 INVALID_JSON`), so `-32700` is not used. `list_open_projects`
+  returns M2's `Listing` objects unchanged.

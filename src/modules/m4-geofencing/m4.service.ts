@@ -28,6 +28,12 @@ export interface ProjectSummary {
   location: string;
   fundingGoal: number;
   status: ProjectStatus;
+  district: string;
+  cropType: string;
+  photoUrl: string | null;
+  expectedReturnPct: number;
+  durationMonths: number;
+  anchorId: string | null; // M5 receipt for PROJECT_REGISTERED
 }
 
 export interface Milestone {
@@ -54,18 +60,12 @@ export interface ProjectDocument extends ProjectDocumentInput {
 
 export interface ProjectDetail extends ProjectSummary {
   description: string;
-  cropType: string;
-  photoUrl: string | null;
-  district: string;
   boundary: LatLng[];
   centroid: LatLng;
   areaHectares: number;
   documents: ProjectDocument[];
-  expectedReturnPct: number;
-  durationMonths: number;
   milestones: Milestone[];
   risks: string;
-  anchorId: string | null;
   createdAt: string;
 }
 
@@ -105,6 +105,12 @@ function toSummary(p: Project): ProjectSummary {
     location: p.location,
     fundingGoal: Number(p.fundingGoal),
     status: p.status,
+    district: p.district,
+    cropType: p.cropType,
+    photoUrl: p.photoUrl,
+    expectedReturnPct: Number(p.expectedReturnPct),
+    durationMonths: p.durationMonths,
+    anchorId: p.anchorId,
   };
 }
 
@@ -123,28 +129,22 @@ function toDetail(p: ProjectWithLand): ProjectDetail {
   return {
     ...toSummary(p),
     description: p.description,
-    cropType: p.cropType,
-    photoUrl: p.photoUrl,
-    district: p.district,
     boundary: (p.polygon?.points ?? []) as unknown as LatLng[],
     centroid: { lat: p.polygon?.centroidLat ?? 0, lng: p.polygon?.centroidLng ?? 0 },
     areaHectares: Number(p.polygon?.areaHectares ?? 0),
     documents: p.documents.map(toDocument),
-    expectedReturnPct: Number(p.expectedReturnPct),
-    durationMonths: p.durationMonths,
     milestones: p.milestones as unknown as Milestone[],
     risks: p.risks,
-    anchorId: p.anchorId,
     createdAt: p.createdAt.toISOString(),
   };
 }
 
 /** Exported for other modules (see contracts/m4-geofencing.md). */
 export const projectService = {
-  /** Projects that are open for investment, newest first. */
+  /** Marketplace projects (open and funded), newest first. Check `status` to tell them apart. */
   async listOpen(): Promise<ProjectSummary[]> {
     const projects = await prisma.project.findMany({
-      where: { status: 'open' },
+      where: { status: { in: ['open', 'funded'] } },
       orderBy: { createdAt: 'desc' },
     });
     return projects.map(toSummary);
