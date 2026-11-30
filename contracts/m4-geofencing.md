@@ -1,6 +1,6 @@
 # Contract: m4-geofencing
 
-**Owner:** Yasuri · **Last updated:** 2026-11-23
+**Owner:** Yasuri · **Last updated:** 2026-11-30
 
 ## Exported functions (for other modules)
 
@@ -14,12 +14,22 @@ interface ProjectSummary {
   location: string; // human-readable place, e.g. "Nuwara Eliya"
   fundingGoal: number; // LKR
   status: 'draft' | 'open' | 'funded' | 'completed';
+  district: string;
+  cropType: string;
+  photoUrl: string | null; // optional at registration
+  expectedReturnPct: number;
+  durationMonths: number;
+  anchorId: string | null; // M5 receipt for PROJECT_REGISTERED; null until anchored
 }
 ```
 
+`ProjectSummary` never includes documents or document URLs. `companyId` is for internal use;
+M2 leaves it out of public marketplace responses.
+
 ### `projectService.listOpen(): Promise<ProjectSummary[]>`
 
-- **What it does:** projects that are open for investment, newest first.
+- **What it does:** marketplace projects, `open` and `funded`, newest first. Drafts and
+  completed projects are left out. Check `status` to tell open and funded apart.
 - **Called by:** M2 (marketplace), M3 (assistant)
 - **Status:** real (since Sprint 1), reads the `projects` table.
 - **Returns:** `ProjectSummary[]`
@@ -154,18 +164,12 @@ What happens:
 ```ts
 interface ProjectDetail extends ProjectSummary {
   description: string;
-  cropType: string;
-  photoUrl: string | null;
-  district: string;
   boundary: LatLng[]; // closed ring, as saved
   centroid: LatLng; // for centring the map
   areaHectares: number;
   documents: ProjectDocument[]; // oldest first
-  expectedReturnPct: number;
-  durationMonths: number;
   milestones: Milestone[];
   risks: string;
-  anchorId: string | null; // M5 receipt for PROJECT_REGISTERED
   createdAt: string; // ISO date-time
 }
 ```
@@ -213,3 +217,6 @@ are JSON without ids and reports have one `photoUrl`, so a Sprint 3 migration wi
 - 2026-11-24: routes and `projectService` are real. Boundaries are also rejected when edges cross
   or all points are in a line. Demo projects are seeded for company id `demo-company` (to match
   M1's demo company).
+- 2026-11-30: for the M2 marketplace, `ProjectSummary` now includes `district`, `cropType`,
+  `photoUrl`, `expectedReturnPct`, `durationMonths` and `anchorId` (moved up from `ProjectDetail`,
+  so `ProjectDetail` is unchanged). `listOpen()` now returns `open` and `funded` projects.
