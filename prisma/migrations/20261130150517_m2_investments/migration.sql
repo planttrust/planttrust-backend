@@ -69,6 +69,9 @@ CREATE UNIQUE INDEX "escrow_state_transitions_transitionHash_key" ON "escrow_sta
 CREATE INDEX "escrow_state_transitions_escrowId_createdAt_idx" ON "escrow_state_transitions"("escrowId", "createdAt");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "escrow_state_transitions_escrowId_reportId_key" ON "escrow_state_transitions"("escrowId", "reportId");
+
+-- CreateIndex
 CREATE INDEX "p2p_transfers_investmentId_idx" ON "p2p_transfers"("investmentId");
 
 -- CreateIndex
@@ -82,3 +85,18 @@ ALTER TABLE "escrow_ledger" ADD CONSTRAINT "escrow_ledger_investmentId_fkey" FOR
 
 -- AddForeignKey
 ALTER TABLE "escrow_state_transitions" ADD CONSTRAINT "escrow_state_transitions_escrowId_fkey" FOREIGN KEY ("escrowId") REFERENCES "escrow_ledger"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- M2: Make escrow transition history append-only.
+CREATE OR REPLACE FUNCTION prevent_escrow_transition_modification()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION
+        'Escrow state transitions are append-only. UPDATE and DELETE are not allowed.';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER escrow_state_transitions_append_only
+BEFORE UPDATE OR DELETE
+ON "escrow_state_transitions"
+FOR EACH ROW
+EXECUTE FUNCTION prevent_escrow_transition_modification();
