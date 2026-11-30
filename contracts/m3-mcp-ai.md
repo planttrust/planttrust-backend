@@ -130,7 +130,7 @@ Planned tools: `get_project_details` (Sprint 2), `get_trust_index` (Sprint 3, ca
 ```ts
 interface ChatRequest {
   message: string; // 1–1000 chars, trimmed
-  conversationId?: string; // omit to start a new conversation
+  conversationId?: string; // a uuid from an earlier reply; omit to start a new conversation
 }
 
 interface ChatResponse {
@@ -143,13 +143,17 @@ interface ChatResponse {
 
 What happens:
 
-1. The message is validated (`400 VALIDATION_ERROR` if empty or too long).
-2. If `conversationId` is given, it must belong to the logged-in user, otherwise `404 NOT_FOUND`.
-3. **Sprint 1:** the question is matched by keywords (e.g. "open", "projects", "invest",
-   "available") to `list_open_projects`, which runs through the same code as `tools/call`.
-   Anything else gets a short help reply listing what the assistant can answer, with
-   `toolUsed: null`. An AI model chooses the tool from Sprint 2.
-4. The user message and the reply are saved in `ChatbotConversation`.
+1. The body is validated (`400 VALIDATION_ERROR` if the message is empty or over 1000 characters,
+   or `conversationId` is not a uuid).
+2. If `conversationId` is given, it must belong to the logged-in user, otherwise `404 NOT_FOUND`
+   (also for another user's conversation, so its id is never confirmed).
+3. **Sprint 1:** the question is matched by whole words ("open", "project(s)", "invest…",
+   "available", "listing(s)") to `list_open_projects`, which runs through the same code as
+   `tools/call`. Anything else gets a short help reply, with `toolUsed: null` and `data: null`.
+   An AI model chooses the tool from Sprint 2.
+4. If the tool fails (e.g. M2 is down), the reply is a short apology with `data: null`, still `200`.
+5. The user message and the reply are saved in `ChatbotConversation` as
+   `{ role, text, toolUsed?, at }`.
 
 ### Errors
 
@@ -223,3 +227,5 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
 - 2026-11-30: `POST /rpc` and `list_open_projects` are real. Invalid JSON is answered by the
   shared error handler (`400 INVALID_JSON`), so `-32700` is not used. `list_open_projects`
   returns M2's `Listing` objects unchanged.
+- 2026-11-30: `POST /chat` is real: keyword routing, conversations saved per user,
+  `conversationId` must be a uuid, and a tool failure returns an apology instead of an error.
