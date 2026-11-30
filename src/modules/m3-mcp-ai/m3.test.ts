@@ -245,7 +245,7 @@ describe('POST /api/mcp-ai/chat', () => {
   it('answers "which projects are open?" with list_open_projects and starts a conversation', async () => {
     vi.spyOn(listingService, 'list').mockResolvedValue([
       listing({ projectId: 'p-1', title: 'Kandy Tea Plantation', location: 'Kandy' }),
-      listing({ projectId: 'p-2', title: 'Closed Coconut', status: 'closed' }),
+      listing({ projectId: 'p-2', title: 'Funded Coconut', status: 'funded' }),
     ]);
 
     const res = await sendChat({ message: '  Which projects are open?  ' });
