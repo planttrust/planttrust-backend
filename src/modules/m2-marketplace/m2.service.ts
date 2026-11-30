@@ -4,24 +4,10 @@
 import type { ProjectSummary } from '../m4-geofencing/m4.service';
 import { projectService } from '../m4-geofencing/m4.service';
 
-type M4Project = Omit<
-  Pick<
-    ProjectSummary,
-    | 'id'
-    | 'title'
-    | 'location'
-    | 'district'
-    | 'cropType'
-    | 'fundingGoal'
-    | 'expectedReturnPct'
-    | 'durationMonths'
-    | 'photoUrl'
-    | 'anchorId'
-  >,
-  never
-> & {
+type M4Project = ProjectSummary & {
   status: 'open' | 'funded';
 };
+
 export interface Listing {
   projectId: string;
   title: string;
@@ -60,11 +46,10 @@ function toListing(project: M4Project): Listing {
   };
 }
 
-function isMarketplaceProject(
-  project: ProjectSummary,
-): project is ProjectSummary & { status: 'open' | 'funded' } {
+function isMarketplaceProject(project: ProjectSummary): project is M4Project {
   return project.status === 'open' || project.status === 'funded';
 }
+
 export interface EscrowReleaseResult {
   projectId: string;
   reportId: string;
@@ -94,7 +79,10 @@ export const listingService = {
 
 export const escrowService = {
   /** Releases escrowed money after M4 approves a progress report. */
-  async release(projectId: string, reportId: string): Promise<EscrowReleaseResult> {
+  async release(
+    projectId: string,
+    reportId: string,
+  ): Promise<EscrowReleaseResult> {
     // STUB: Real implementation is planned for Sprint 3.
     return { projectId, reportId, status: 'RELEASED', amount: 0 };
   },

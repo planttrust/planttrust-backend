@@ -4,7 +4,7 @@ import { createApp } from '../../app';
 import { projectService, type ProjectSummary } from '../m4-geofencing/m4.service';
 import { escrowService, toListing } from './m2.service';
 
-const sampleProject: ProjectSummary = {
+const sampleProject = {
   id: 'project-1',
   companyId: 'company-1',
   title: 'Tea Plantation',
@@ -17,7 +17,7 @@ const sampleProject: ProjectSummary = {
   expectedReturnPct: 12,
   durationMonths: 24,
   anchorId: 'anchor-123',
-};
+} satisfies ProjectSummary;
 
 describe('m2-marketplace', () => {
   it('GET /api/marketplace/health returns ok', async () => {
@@ -59,7 +59,9 @@ describe('m2-marketplace', () => {
   it('GET /api/marketplace/listings/:projectId returns project details', async () => {
     vi.spyOn(projectService, 'getById').mockResolvedValue(sampleProject);
 
-    const res = await request(createApp()).get('/api/marketplace/listings/project-1');
+    const res = await request(createApp()).get(
+      '/api/marketplace/listings/project-1',
+    );
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -74,7 +76,9 @@ describe('m2-marketplace', () => {
   it('GET /api/marketplace/listings/:projectId returns 404 when project does not exist', async () => {
     vi.spyOn(projectService, 'getById').mockResolvedValue(null);
 
-    const res = await request(createApp()).get('/api/marketplace/listings/unknown-project');
+    const res = await request(createApp()).get(
+      '/api/marketplace/listings/unknown-project',
+    );
 
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
