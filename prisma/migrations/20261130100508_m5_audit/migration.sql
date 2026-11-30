@@ -5,7 +5,7 @@ CREATE TYPE "AnchorStatus" AS ENUM ('pending', 'anchored');
 CREATE TYPE "AnchorEventType" AS ENUM ('GENESIS', 'PROJECT_REGISTERED', 'DOCUMENT_UPLOADED', 'KYC_DECISION', 'INVESTMENT_CREATED', 'ESCROW_STATE_CHANGED', 'OWNERSHIP_TRANSFER', 'PROGRESS_REPORT', 'CERTIFICATE', 'SCAM_FLAG');
 
 -- CreateTable
-CREATE TABLE "audit_record" (
+CREATE TABLE "audit_trails" (
     "id" TEXT NOT NULL,
     "type" "AnchorEventType" NOT NULL,
     "refId" TEXT NOT NULL,
@@ -18,11 +18,11 @@ CREATE TABLE "audit_record" (
     "merkleBatchId" TEXT,
     "leafIndex" INTEGER,
 
-    CONSTRAINT "audit_record_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "audit_trails_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
-CREATE TABLE "merkle_batch" (
+CREATE TABLE "merkle_batches" (
     "id" TEXT NOT NULL,
     "merkleRoot" TEXT NOT NULL,
     "leafCount" INTEGER NOT NULL,
@@ -32,17 +32,17 @@ CREATE TABLE "merkle_batch" (
     "anchoredAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "merkle_batch_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "merkle_batches_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
-CREATE TABLE "trust_index" (
+CREATE TABLE "trust_indexes" (
     "id" TEXT NOT NULL,
     "companyId" TEXT NOT NULL,
     "score" DECIMAL(5,2) NOT NULL,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "trust_index_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "trust_indexes_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -57,28 +57,28 @@ CREATE TABLE "trust_index_components" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "audit_record_hash_key" ON "audit_record"("hash");
+CREATE UNIQUE INDEX "audit_trails_hash_key" ON "audit_trails"("hash");
 
 -- CreateIndex
-CREATE INDEX "audit_record_refId_idx" ON "audit_record"("refId");
+CREATE INDEX "audit_trails_refId_idx" ON "audit_trails"("refId");
 
 -- CreateIndex
-CREATE INDEX "audit_record_status_idx" ON "audit_record"("status");
+CREATE INDEX "audit_trails_status_idx" ON "audit_trails"("status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "audit_record_merkleBatchId_leafIndex_key" ON "audit_record"("merkleBatchId", "leafIndex");
+CREATE UNIQUE INDEX "audit_trails_merkleBatchId_leafIndex_key" ON "audit_trails"("merkleBatchId", "leafIndex");
 
 -- CreateIndex
-CREATE INDEX "merkle_batch_status_idx" ON "merkle_batch"("status");
+CREATE INDEX "merkle_batches_status_idx" ON "merkle_batches"("status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "trust_index_companyId_key" ON "trust_index"("companyId");
+CREATE UNIQUE INDEX "trust_indexes_companyId_key" ON "trust_indexes"("companyId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "trust_index_components_trustIndexId_name_key" ON "trust_index_components"("trustIndexId", "name");
 
 -- AddForeignKey
-ALTER TABLE "audit_record" ADD CONSTRAINT "audit_record_merkleBatchId_fkey" FOREIGN KEY ("merkleBatchId") REFERENCES "merkle_batch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "audit_trails" ADD CONSTRAINT "audit_trails_merkleBatchId_fkey" FOREIGN KEY ("merkleBatchId") REFERENCES "merkle_batches"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "trust_index_components" ADD CONSTRAINT "trust_index_components_trustIndexId_fkey" FOREIGN KEY ("trustIndexId") REFERENCES "trust_index"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "trust_index_components" ADD CONSTRAINT "trust_index_components_trustIndexId_fkey" FOREIGN KEY ("trustIndexId") REFERENCES "trust_indexes"("id") ON DELETE CASCADE ON UPDATE CASCADE;

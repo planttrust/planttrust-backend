@@ -41,7 +41,7 @@ model AuditTrail {
   @@index([refId])
   @@index([status])
   @@unique([merkleBatchId, leafIndex])
-  @@map("audit_record")
+  @@map("audit_trails")
 }
 
 model MerkleBatch {
@@ -57,7 +57,7 @@ model MerkleBatch {
   auditRecords AuditTrail[]
 
   @@index([status])
-  @@map("merkle_batch")
+  @@map("merkle_batches")
 }
 
 model TrustIndex {
@@ -68,7 +68,7 @@ model TrustIndex {
 
   components TrustIndexComponent[]
 
-  @@map("trust_index")
+  @@map("trust_indexes")
 }
 
 model TrustIndexComponent {
