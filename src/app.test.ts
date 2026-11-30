@@ -1,6 +1,8 @@
+import express from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app';
+import { errorHandler } from './shared/errors';
 
 describe('app', () => {
   it('GET /api/health returns ok', async () => {
@@ -35,5 +37,19 @@ describe('app', () => {
 
     expect(res.status).toBe(413);
     expect(res.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
+  it('a URL param with a broken %-escape returns 400, not 500', async () => {
+    // No real route has a :param yet, so use a tiny app with our error handler.
+    const app = express();
+    app.get('/items/:id', (req, res) => {
+      res.json({ id: req.params.id });
+    });
+    app.use(errorHandler);
+
+    const res = await request(app).get('/items/%ZZ');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('BAD_REQUEST');
   });
 });
