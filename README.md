@@ -116,6 +116,8 @@ commit it in the same PR as the route.
   per minute and 300 `/api` requests per 15 min, then `429 TOO_MANY_REQUESTS`
   (`src/shared/rateLimit.ts`). Set `RATE_LIMIT_ENABLED=false` in your `.env` if you're sending lots of
   requests by hand. When hosted behind a proxy, set `TRUST_PROXY=1` so the real visitor IP is used.
-- **Known advisory:** `npm audit` reports `deepmerge-ts` (GHSA-ggr8-5vv4-36mx) through Prisma 6's
-  command-line tool. It only processes our own `prisma.config.ts`, never request data, so the risk is low.
-  The fix needs Prisma 7, which we'll revisit after the project.
+- **Known advisories:** `npm audit` reports `deepmerge-ts` (GHSA-ggr8-5vv4-36mx) and `effect`
+  (GHSA-7589-6fvf-x4pw) through Prisma 6's command-line tool (`@prisma/config`). They only process our own
+  `prisma.config.ts` when we run `prisma` commands; the running server's Prisma client never loads them,
+  and no request data reaches them, so the risk is low. The fix needs Prisma 7, which we'll revisit after
+  Sprint 1.
