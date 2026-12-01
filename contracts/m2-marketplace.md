@@ -1,7 +1,7 @@
 # Contract: m2-marketplace
 
 **Owner:** Thilina
-**Last updated:** 2026-11-24
+**Last updated:** 2026-11-30
 **Module:** M2 – Investor Marketplace & Escrow
 
 ## 1. Module Responsibilities
@@ -367,19 +367,12 @@ M2 uses:
 
 **Required M4 interface update:**
 
-The existing M4 `ProjectSummary` currently does not provide all fields required by the public marketplace.
+M4 provides all required marketplace project information through its exported `ProjectSummary` interface:
 
-M4 must expose the following additional project information through its service:
+- `id`, `companyId`, `title`, `location`, `fundingGoal`, `status`
+- `district`, `cropType`, `expectedReturnPct`, `durationMonths`, `photoUrl`, `anchorId`
 
-- `district`
-- `cropType`
-- `expectedReturnPct`
-- `durationMonths`
-- `photoUrl`
-- `anchorId`
-- `companyId` (needed to read the Trust Index and certificate status; M2 does not return it publicly)
-
-The shared `ProjectSummary` interface must provide the existing fields and these additional fields.
+M2 maps these fields to the public Listing response. `companyId` is used internally and must never appear in public Listing responses. M4 `listOpen()` returns both `open` and `funded` projects. M2 filters out `draft` and `completed` projects.
 
 **M2 field mapping:**
 

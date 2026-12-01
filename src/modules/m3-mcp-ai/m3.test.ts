@@ -95,7 +95,11 @@ describe('POST /api/mcp-ai/rpc', () => {
         location: 'Galle',
         fundedAmount: 250_000,
       }),
-      listing({ projectId: 'p-3', title: 'Closed Coconut', status: 'closed' }),
+      listing({
+        projectId: 'p-3',
+        title: 'Funded Coconut',
+        status: 'funded',
+      }),
     ]);
 
     const res = await rpc({
@@ -107,14 +111,17 @@ describe('POST /api/mcp-ai/rpc', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.id).toBe('call-1');
+
     const { content, structuredContent, isError } = res.body.result;
+
     expect(isError).toBeUndefined();
     expect(structuredContent.projects.map((p: Listing) => p.projectId)).toEqual(['p-1', 'p-2']);
     expect(content[0].type).toBe('text');
     expect(content[0].text).toContain('2 projects are open for investment');
     expect(content[0].text).toContain('Kandy Tea Plantation (Kandy)');
+    expect(content[0].text).toContain('Galle Cinnamon');
     expect(content[0].text).toContain('raised LKR 250,000');
-    expect(content[0].text).not.toContain('Closed Coconut');
+    expect(content[0].text).not.toContain('Funded Coconut');
   });
 
   it('arguments can be left out', async () => {
@@ -238,7 +245,7 @@ describe('POST /api/mcp-ai/chat', () => {
   it('answers "which projects are open?" with list_open_projects and starts a conversation', async () => {
     vi.spyOn(listingService, 'list').mockResolvedValue([
       listing({ projectId: 'p-1', title: 'Kandy Tea Plantation', location: 'Kandy' }),
-      listing({ projectId: 'p-2', title: 'Closed Coconut', status: 'closed' }),
+      listing({ projectId: 'p-2', title: 'Funded Coconut', status: 'funded' }),
     ]);
 
     const res = await sendChat({ message: '  Which projects are open?  ' });

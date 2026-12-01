@@ -246,8 +246,52 @@
               }
             }
           ]
-        }
-      ]
+        },
+      {
+        "name": "List marketplace projects",
+        "request": {
+          "method": "GET",
+          "url": "{{baseUrl}}/api/marketplace/listings",
+          "description": "Get all publicly available marketplace projects."
+        },
+        "event": [
+          {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                "pm.test('response is an array', () => pm.expect(pm.response.json()).to.be.an('array'));",
+                "const projects = pm.response.json();",
+                "if (projects.length > 0) pm.collectionVariables.set('marketplaceProjectId', projects[0].projectId);"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "Get marketplace project details",
+        "request": {
+          "method": "GET",
+          "url": "{{baseUrl}}/api/marketplace/listings/{{marketplaceProjectId}}",
+          "description": "Get details of a marketplace project saved from the listing request."
+        },
+        "event": [
+          {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                "const project = pm.response.json();",
+                "pm.test('project ID matches', () => pm.expect(project.projectId).to.eql(pm.collectionVariables.get('marketplaceProjectId')));",
+                "pm.test('includes fundingGoal and crop', () => { pm.expect(project).to.have.property('fundingGoal'); pm.expect(project).to.have.property('crop'); });"
+              ]
+            }
+          }
+        ]
+      }
+    ]
     },
     {
       "name": "M3 MCP AI",
