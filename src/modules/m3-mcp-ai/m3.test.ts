@@ -120,6 +120,7 @@ describe('POST /api/mcp-ai/rpc', () => {
     expect(content[0].text).toContain('2 projects are open for investment');
     expect(content[0].text).toContain('Kandy Tea Plantation (Kandy)');
     expect(content[0].text).toContain('Galle Cinnamon');
+    expect(content[0].text).toContain('raised LKR 250,000');
     expect(content[0].text).not.toContain('Funded Coconut');
   });
 
