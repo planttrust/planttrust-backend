@@ -112,6 +112,10 @@ commit it in the same PR as the route.
 
 - **Database port 5433:** the Docker database is exposed on `localhost:5433`, not the usual 5432, so it
   doesn't clash with a PostgreSQL already installed on your computer.
+- **Rate limits:** each IP gets at most 10 logins per 15 min, 5 sign-ups per hour, 20 chat messages
+  per minute and 300 `/api` requests per 15 min, then `429 TOO_MANY_REQUESTS`
+  (`src/shared/rateLimit.ts`). Set `RATE_LIMIT_ENABLED=false` in your `.env` if you're sending lots of
+  requests by hand. When hosted behind a proxy, set `TRUST_PROXY=1` so the real visitor IP is used.
 - **Known advisory:** `npm audit` reports `deepmerge-ts` (GHSA-ggr8-5vv4-36mx) through Prisma 6's
   command-line tool. It only processes our own `prisma.config.ts`, never request data, so the risk is low.
   The fix needs Prisma 7, which we'll revisit after the project.
