@@ -203,25 +203,6 @@
               }
             }
           ]
-        },
-        {
-          "name": "Logout",
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/api/users/logout",
-            "description": "Clears the session cookie. Expects 204."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
-                ]
-              }
-            }
-          ]
         }
       ]
     },
@@ -247,51 +228,51 @@
             }
           ]
         },
-      {
-        "name": "List marketplace projects",
-        "request": {
-          "method": "GET",
-          "url": "{{baseUrl}}/api/marketplace/listings",
-          "description": "Get all publicly available marketplace projects."
-        },
-        "event": [
-          {
-            "listen": "test",
-            "script": {
-              "type": "text/javascript",
-              "exec": [
-                "pm.test('responds 200', () => pm.response.to.have.status(200));",
-                "pm.test('response is an array', () => pm.expect(pm.response.json()).to.be.an('array'));",
-                "const projects = pm.response.json();",
-                "if (projects.length > 0) pm.collectionVariables.set('marketplaceProjectId', projects[0].projectId);"
-              ]
+        {
+          "name": "List marketplace projects",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/marketplace/listings",
+            "description": "Get all publicly available marketplace projects."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response is an array', () => pm.expect(pm.response.json()).to.be.an('array'));",
+                  "const projects = pm.response.json();",
+                  "if (projects.length > 0) pm.collectionVariables.set('marketplaceProjectId', projects[0].projectId);"
+                ]
+              }
             }
-          }
-        ]
-      },
-      {
-        "name": "Get marketplace project details",
-        "request": {
-          "method": "GET",
-          "url": "{{baseUrl}}/api/marketplace/listings/{{marketplaceProjectId}}",
-          "description": "Get details of a marketplace project saved from the listing request."
+          ]
         },
-        "event": [
-          {
-            "listen": "test",
-            "script": {
-              "type": "text/javascript",
-              "exec": [
-                "pm.test('responds 200', () => pm.response.to.have.status(200));",
-                "const project = pm.response.json();",
-                "pm.test('project ID matches', () => pm.expect(project.projectId).to.eql(pm.collectionVariables.get('marketplaceProjectId')));",
-                "pm.test('includes fundingGoal and crop', () => { pm.expect(project).to.have.property('fundingGoal'); pm.expect(project).to.have.property('crop'); });"
-              ]
+        {
+          "name": "Get marketplace project details",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/marketplace/listings/{{marketplaceProjectId}}",
+            "description": "Get details of a marketplace project saved from the listing request."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const project = pm.response.json();",
+                  "pm.test('project ID matches', () => pm.expect(project.projectId).to.eql(pm.collectionVariables.get('marketplaceProjectId')));",
+                  "pm.test('includes fundingGoal and crop', () => { pm.expect(project).to.have.property('fundingGoal'); pm.expect(project).to.have.property('crop'); });"
+                ]
+              }
             }
-          }
-        ]
-      }
-    ]
+          ]
+        }
+      ]
     },
     {
       "name": "M3 MCP AI",
@@ -642,7 +623,7 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/audit/verify/{{auditHash}}",
-            "description": "Public. Set auditHash to a stored lowercase audit hash. Reports the PostgreSQL record status. Sprint 1 does not independently verify XRPL transactions."
+            "description": "Public. auditHash defaults to the seeded genesis anchor; set it to any other stored hash to check that one."
           },
           "event": [
             {
@@ -662,11 +643,46 @@
           ]
         },
         {
+          "name": "Login as regulator",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"regulator@plantrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"regulator\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/login",
+            "description": "Logs in as the seeded demo regulator so the next request (Regulator dashboard) is allowed. Uses demoPassword from the environment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('plantrust_session')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Regulator dashboard",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/audit/dashboard",
-            "description": "Regulator only. Log in as a regulator with M1 Users → Login so Postman sends the session cookie."
+            "description": "Regulator only. Runs right after Login as regulator."
           },
           "event": [
             {
@@ -687,6 +703,25 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Logout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/users/logout",
+        "description": "Run last: clears the session cookie. Kept at the end so Run collection stays logged in for every module."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responds 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
     }
   ],
   "variable": [
@@ -696,7 +731,7 @@
     },
     {
       "key": "auditHash",
-      "value": ""
+      "value": "5e3e93f82723ce798af13bd437ddaddd2558888dcaf80d4d8336cddeb096fd68"
     },
     {
       "key": "conversationId",

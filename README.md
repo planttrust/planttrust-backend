@@ -96,6 +96,10 @@ To log in, put your local test account in the environment's **current value** fo
 `demoPassword` (it stays on your computer), then send **M1 Users → Login**. Postman keeps the session
 cookie and sends it with later requests.
 
+To test everything at once, right-click the collection → **Run collection** (after `npm run db:seed`). It
+logs in, runs every module, logs in as the regulator for the M5 dashboard, and logs out last. Note that
+it creates a new investor, company and project each time.
+
 **When you add or change a route:** add or update its request in your module's folder, export the
 collection (right-click → Export, Collection v2.1) over `postman/PlantTrust.postman_collection.json`, and
 commit it in the same PR as the route.
