@@ -3,25 +3,25 @@ import type { PrismaClient } from '@prisma/client';
 import { env } from '../../config/env';
 
 // Test-only password for the demo accounts. Never used in production (see the check below).
-export const DEMO_PASSWORD = 'Plantrust-demo-2026';
+export const DEMO_PASSWORD = 'PlantTrust-demo-2026';
 
 const DEMO_USERS = [
   {
     id: 'demo-investor',
-    email: 'investor@plantrust.test',
+    email: 'investor@planttrust.test',
     name: 'Demo Investor',
     role: 'investor',
   },
   {
     id: 'demo-company',
-    email: 'company@plantrust.test',
+    email: 'company@planttrust.test',
     name: 'Demo Company Rep',
     role: 'company',
   },
-  { id: 'demo-admin', email: 'admin@plantrust.test', name: 'Demo Admin', role: 'admin' },
+  { id: 'demo-admin', email: 'admin@planttrust.test', name: 'Demo Admin', role: 'admin' },
   {
     id: 'demo-regulator',
-    email: 'regulator@plantrust.test',
+    email: 'regulator@planttrust.test',
     name: 'Demo Regulator',
     role: 'regulator',
   },
@@ -49,16 +49,17 @@ export async function seedM1(prisma: PrismaClient): Promise<void> {
     update: {},
     create: { userId: 'demo-investor', kycStatus: 'approved' },
   });
+  // Re-running the seed also refreshes the demo company's details (e.g. after a rename).
+  const demoCompany = {
+    companyName: 'Green Hills Plantations (Pvt) Ltd',
+    registrationNumber: 'PV-DEMO-0001',
+    contactEmail: 'company@planttrust.test',
+    kycStatus: 'approved',
+  } as const;
   await prisma.company.upsert({
     where: { userId: 'demo-company' },
-    update: {},
-    create: {
-      userId: 'demo-company',
-      companyName: 'Green Hills Plantations (Pvt) Ltd',
-      registrationNumber: 'PV-DEMO-0001',
-      contactEmail: 'company@plantrust.test',
-      kycStatus: 'approved',
-    },
+    update: demoCompany,
+    create: { userId: 'demo-company', ...demoCompany },
   });
   await prisma.admin.upsert({
     where: { userId: 'demo-admin' },
