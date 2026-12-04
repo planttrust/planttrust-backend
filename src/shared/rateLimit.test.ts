@@ -3,7 +3,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app';
 import { prisma } from './prisma';
 
-const wrongLogin = { email: 'nobody@plantrust.test', password: 'wrong-password', role: 'investor' };
+const wrongLogin = {
+  email: 'nobody@planttrust.test',
+  password: 'wrong-password',
+  role: 'investor',
+};
 
 afterAll(async () => {
   await prisma.$disconnect();

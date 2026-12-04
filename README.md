@@ -22,14 +22,14 @@ Copy-Item .env.example .env   # your local settings (never committed)
 docker compose up -d          # starts PostgreSQL on localhost:5433
 npm install
 npm run db:migrate            # applies the database migrations
-npm run db:seed               # demo accounts (password Plantrust-demo-2026)
+npm run db:seed               # demo accounts (password PlantTrust-demo-2026)
 npm run dev                   # API on http://localhost:4000
 ```
 
 Check it works: open <http://localhost:4000/api/health>.
 
-Demo logins: `investor@plantrust.test`, `company@plantrust.test`, `admin@plantrust.test`,
-`regulator@plantrust.test`. Login also needs the workspace `role` (for example `"role": "company"`).
+Demo logins: `investor@planttrust.test`, `company@planttrust.test`, `admin@planttrust.test`,
+`regulator@planttrust.test`. Login also needs the workspace `role` (for example `"role": "company"`).
 
 ### Test database (once)
 

@@ -47,7 +47,7 @@ interface UserSummary {
 The browser never sees the login token. M1's routes manage it as a cookie:
 
 - `POST /login` and `POST /register`: `setSessionCookie(res, signToken({ id, role }))`.
-  The cookie `plantrust_session` is `HttpOnly`, `SameSite=Lax`, 8 hours, `Secure` when `COOKIE_SECURE=true`.
+  The cookie `planttrust_session` is `HttpOnly`, `SameSite=Lax`, 8 hours, `Secure` when `COOKIE_SECURE=true`.
 - `POST /logout`: `clearSessionCookie(res)`, then `204`.
 
 `requireAuth` reads the cookie first and falls back to an `Authorization: Bearer <token>` header

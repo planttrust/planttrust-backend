@@ -75,7 +75,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 201', () => pm.response.to.have.status(201));",
-                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('plantrust_session')).to.be.true);"
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
                 ]
               }
             }
@@ -110,7 +110,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 201', () => pm.response.to.have.status(201));",
-                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('plantrust_session')).to.be.true);"
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
                 ]
               }
             }
@@ -136,7 +136,7 @@
               }
             },
             "url": "{{baseUrl}}/api/users/login",
-            "description": "Logs in with demoEmail / demoPassword / demoRole from the environment (a seed account: run npm run db:seed first). The backend sets the httpOnly plantrust_session cookie; Postman keeps it and sends it with later requests."
+            "description": "Logs in with demoEmail / demoPassword / demoRole from the environment (a seed account: run npm run db:seed first). The backend sets the httpOnly planttrust_session cookie; Postman keeps it and sends it with later requests."
           },
           "event": [
             {
@@ -145,7 +145,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));",
-                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('plantrust_session')).to.be.true);"
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
                 ]
               }
             }
@@ -163,7 +163,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"company@plantrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"investor\"\n}",
+              "raw": "{\n  \"email\": \"company@planttrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"investor\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -654,7 +654,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"regulator@plantrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"regulator\"\n}",
+              "raw": "{\n  \"email\": \"regulator@planttrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"regulator\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -671,7 +671,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));",
-                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('plantrust_session')).to.be.true);"
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
                 ]
               }
             }

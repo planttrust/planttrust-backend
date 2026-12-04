@@ -9,7 +9,7 @@ const app = createApp();
 
 // Unique emails per run, so tests never clash with seed data, old runs or other test files.
 const run = randomUUID().slice(0, 8);
-const emailFor = (who: string) => `test-m1-${run}-${who}@plantrust.test`;
+const emailFor = (who: string) => `test-m1-${run}-${who}@planttrust.test`;
 const password = 'correct-horse-9';
 
 const investorBody = {
@@ -51,7 +51,7 @@ describe('m1-users', () => {
       const res = await register(investorBody);
       expect(res.status).toBe(201);
       expect(res.body).toEqual({ id: expect.any(String), role: 'investor', name: 'Test Investor' });
-      expect(String(res.headers['set-cookie'])).toContain('plantrust_session=');
+      expect(String(res.headers['set-cookie'])).toContain('planttrust_session=');
 
       const row = await prisma.user.findUnique({
         where: { id: res.body.id },
@@ -191,7 +191,7 @@ describe('m1-users', () => {
 
       const out = await agent.post('/api/users/logout');
       expect(out.status).toBe(204);
-      expect(String(out.headers['set-cookie'])).toContain('plantrust_session=;');
+      expect(String(out.headers['set-cookie'])).toContain('planttrust_session=;');
 
       const me = await agent.get('/api/users/me');
       expect(me.status).toBe(401);
