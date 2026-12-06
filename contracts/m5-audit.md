@@ -1,6 +1,6 @@
 # Contract: m5-audit
 
-**Owner:** Mirath · **Last updated:** 2026-11-30
+**Owner:** Mirath · **Last updated:** 2026-12-06
 
 ## Exported functions (for other modules)
 
@@ -102,9 +102,9 @@ Only M3 anchors this event. It is emitted when a medium/high flag is raised or a
   - `projectId: string`
   - `companyId: string`
   - `polygonHash: string`
-  - `areaHectares: number`
-  - `fundingGoal: number`
-  - `documentHashes: string[]`
+  - `areaHectares: string` (plain decimal with exactly 4 decimal places)
+  - `fundingGoal: string` (LKR as a plain decimal with exactly 2 decimal places)
+  - `documentHashes: string[]` (sort in ascending lexicographical order before calling `auditService.anchor()`)
   - `registeredAt: string` (ISO 8601)
 
 `PROGRESS_REPORT` — Sprints 3–4
@@ -244,3 +244,4 @@ anchoring metadata. `GENESIS` is reserved for internal seeding and stays outside
 - **2026-11-23:** Documented M1–M4 event ownership and payloads, proposed M2 event replacements, deterministic hashing, unique IDs and pending/retry behavior. Implementation remains for Sprint 1.
 - **2026-11-29:** Documented Sprint 1 audit verification and regulator dashboard responses, canonical hashing and audit persistence.
 - **2026-11-30:** Documented the M5 database tables, internal genesis seeding and future Trust Index numeric serialization.
+- **2026-12-06:** Specified fixed-scale decimal strings and ascending document hash order for `PROJECT_REGISTERED`.
