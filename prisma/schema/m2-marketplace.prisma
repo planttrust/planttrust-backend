@@ -1,6 +1,73 @@
 // Module 2 – Investor Marketplace & Escrow
-// Owner: Thilina. Only the M2 owner edits this file.
-//
-// Add M2's models here in Sprint 1 (investments, escrow records, escrow state transitions,
-// P2P transfers). Other modules never read these tables directly: they call listingService
-// or escrowService in src/modules/m2-marketplace/m2.service.ts.
+// Owner: M2
+// Sprint 1 database models
+
+enum EscrowState {
+  PENDING
+  COMMITTED
+  LOCKED
+  RELEASED
+  CANCELLED
+}
+
+model Investment {
+  id                 String   @id @default(uuid())
+  investorId         String
+  projectId          String
+  amount             Decimal  @db.Decimal(18, 2)
+  trustIndexSnapshot Float?
+  riskRankScore      Float?
+  createdAt          DateTime @default(now())
+
+  escrowRecord EscrowRecord?
+
+  @@index([investorId])
+  @@index([projectId])
+  @@map("investments")
+}
+
+model EscrowRecord {
+  id           String      @id @default(uuid())
+  investmentId String      @unique
+  state        EscrowState @default(PENDING)
+  updatedAt    DateTime    @updatedAt
+
+  investment  Investment              @relation(fields: [investmentId], references: [id], onDelete: Restrict)
+  transitions EscrowStateTransition[]
+
+  @@map("escrow_ledger")
+}
+
+model EscrowStateTransition {
+  id             String       @id @default(uuid())
+  escrowId       String
+  fromState      EscrowState?
+  toState        EscrowState
+  actorId        String
+  reason         String
+  reportId       String?
+  previousHash   String
+  transitionHash String       @unique
+  createdAt      DateTime     @default(now())
+
+  escrow EscrowRecord @relation(fields: [escrowId], references: [id], onDelete: Restrict)
+
+  @@unique([escrowId, reportId])
+  @@index([escrowId, createdAt])
+  @@map("escrow_state_transitions")
+}
+
+model P2PTransfer {
+  id             String   @id @default(uuid())
+  investmentId   String
+  fromInvestorId String
+  toInvestorId   String
+  amount         Decimal  @db.Decimal(18, 2)
+  status         String
+  createdAt      DateTime @default(now())
+
+  @@index([investmentId])
+  @@index([fromInvestorId])
+  @@index([toInvestorId])
+  @@map("p2p_transfers")
+}

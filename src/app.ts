@@ -9,12 +9,24 @@ import { m3Router } from './modules/m3-mcp-ai/m3.routes';
 import { m4Router } from './modules/m4-geofencing/m4.routes';
 import { m5Router } from './modules/m5-audit/m5.routes';
 import { errorHandler, notFound } from './shared/errors';
+import { createRateLimiters } from './shared/rateLimit';
 
-export function createApp() {
+export function createApp(options: { rateLimit?: boolean } = {}) {
   const app = express();
+  app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+
+  // Per-IP limits, before the body is read, so blocked requests cost almost nothing.
+  if (options.rateLimit ?? env.RATE_LIMIT_ENABLED) {
+    const limits = createRateLimiters();
+    app.use('/api', limits.api);
+    app.use('/api/users/login', limits.login);
+    app.use('/api/users/register', limits.register);
+    app.use('/api/mcp-ai/chat', limits.chat);
+  }
+
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
