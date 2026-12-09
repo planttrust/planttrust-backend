@@ -65,7 +65,16 @@ beforeEach(() => {
 });
 
 afterAll(async () => {
-  await prisma.project.deleteMany({ where: { companyId: { in: [companyA, companyB] } } });
+  const companyId = { in: [companyA, companyB] };
+  // Registering a project anchors it with M5, so remove the test projects' audit records too.
+  // Collect the document ids first: deleting the projects cascades to their documents.
+  const projects = await prisma.project.findMany({
+    where: { companyId },
+    select: { id: true, documents: { select: { id: true } } },
+  });
+  const refIds = projects.flatMap((p) => [p.id, ...p.documents.map((d) => d.id)]);
+  await prisma.auditTrail.deleteMany({ where: { refId: { in: refIds } } });
+  await prisma.project.deleteMany({ where: { companyId } });
   await prisma.$disconnect();
 });
 
@@ -149,8 +158,8 @@ describe('m4-geofencing', () => {
         projectId: res.body.id,
         companyId: companyA,
         polygonHash: expect.stringMatching(/^[0-9a-f]{64}$/),
-        areaHectares: res.body.areaHectares,
-        fundingGoal: 12_000_000,
+        areaHectares: res.body.areaHectares.toFixed(4), // exact decimal strings at column scale
+        fundingGoal: '12000000.00',
         documentHashes: [fileHash],
         registeredAt: res.body.createdAt,
       });
@@ -169,6 +178,32 @@ describe('m4-geofencing', () => {
           uploadedAt: doc.uploadedAt,
         },
       ]);
+    });
+
+    it('anchors values that can be rebuilt from the saved project', async () => {
+      const anchor = vi.spyOn(auditService, 'anchor');
+      const documents = [
+        { ...validBody.documents[0], fileHash: 'b'.repeat(64) },
+        { ...validBody.documents[0], documentType: 'SURVEY_PLAN', fileHash: 'a'.repeat(64) },
+      ];
+      const res = await register(tokenA, { ...validBody, fundingGoal: 1234.5, documents });
+      expect(res.status).toBe(201);
+
+      const saved = await prisma.project.findUniqueOrThrow({
+        where: { id: res.body.id },
+        include: { polygon: true, documents: true },
+      });
+      const data = anchor.mock.calls[0][2] as Record<string, unknown>;
+      expect(data.fundingGoal).toBe(saved.fundingGoal.toFixed(2));
+      expect(data.fundingGoal).toBe('1234.50');
+      expect(data.areaHectares).toBe(saved.polygon!.areaHectares.toFixed(4));
+      expect(data.documentHashes).toEqual(saved.documents.map((d) => d.fileHash).sort());
+      expect(data.documentHashes).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+    });
+
+    it('rejects a fundingGoal with more than 2 decimal places (400)', async () => {
+      expect((await register(tokenA, { ...validBody, fundingGoal: 1234.567 })).status).toBe(400);
+      expect((await register(tokenA, { ...validBody, fundingGoal: 0.29 })).status).toBe(201);
     });
 
     it('rejects a document whose fileHash is not a SHA-256 hash (400)', async () => {

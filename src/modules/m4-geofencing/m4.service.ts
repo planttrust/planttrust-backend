@@ -1,8 +1,8 @@
-import type {
+import {
   Prisma,
-  Project,
-  ProjectDocument as ProjectDocumentRow,
-  ProjectPolygon,
+  type Project,
+  type ProjectDocument as ProjectDocumentRow,
+  type ProjectPolygon,
 } from '@prisma/client';
 import { forbidden, notFoundError } from '../../shared/errors';
 import { prisma } from '../../shared/prisma';
@@ -172,7 +172,10 @@ export async function registerProject(
 
   const box = boundingBox(input.boundary);
   const centre = centroid(input.boundary);
-  const hectares = Number(areaHectares(input.boundary).toFixed(4));
+  // Exact decimal strings at the column scales. The same strings are saved and anchored, so the
+  // audit payload can be rebuilt from the saved row with decimal.toFixed(scale).
+  const hectares = new Prisma.Decimal(areaHectares(input.boundary)).toFixed(4); // Decimal(12, 4)
+  const fundingGoal = new Prisma.Decimal(input.fundingGoal).toFixed(2); // Decimal(14, 2)
 
   const project = await prisma.project.create({
     data: {
@@ -183,7 +186,7 @@ export async function registerProject(
       photoUrl: input.photoUrl ?? null,
       location: input.location,
       district: input.district,
-      fundingGoal: input.fundingGoal,
+      fundingGoal,
       expectedReturnPct: input.expectedReturnPct,
       durationMonths: input.durationMonths,
       milestones: input.milestones as unknown as Prisma.InputJsonValue,
@@ -219,8 +222,9 @@ export async function registerProject(
       companyId,
       polygonHash: polygonHash(input.boundary),
       areaHectares: hectares,
-      fundingGoal: input.fundingGoal,
-      documentHashes: input.documents.map((d) => d.fileHash),
+      fundingGoal,
+      // Sorted: the saved documents have no reliable order to rebuild the sent order from.
+      documentHashes: input.documents.map((d) => d.fileHash).sort(),
       registeredAt: project.createdAt.toISOString(),
     });
     saved = await prisma.project.update({

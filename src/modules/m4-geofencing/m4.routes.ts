@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../../shared/auth';
@@ -70,7 +71,14 @@ const registerProjectBody = z.object({
     .max(20)
     .default([]),
   // 4. Funding & terms
-  fundingGoal: z.number().positive().max(999_999_999_999),
+  // At most 2 decimal places (the column scale), so the saved goal equals the anchored one.
+  fundingGoal: z
+    .number()
+    .positive()
+    .max(999_999_999_999)
+    .refine((n) => new Prisma.Decimal(n).decimalPlaces() <= 2, {
+      message: 'fundingGoal can have at most 2 decimal places',
+    }),
   expectedReturnPct: z.number().min(0).max(100),
   durationMonths: z.number().int().min(1).max(360),
   // 5. Milestones & risks
