@@ -103,7 +103,7 @@ interface RegisterProjectInput {
   // 3. Documents
   documents: ProjectDocumentInput[]; // may be empty in Sprint 1
   // 4. Funding & terms
-  fundingGoal: number; // LKR, > 0
+  fundingGoal: number; // LKR, > 0, at most 2 decimal places
   expectedReturnPct: number; // 0–100
   durationMonths: number; // whole months, 1–360
   // 5. Milestones & risks
@@ -133,12 +133,17 @@ What happens:
      projectId,
      companyId,
      polygonHash, // SHA-256 of the saved boundary ring (JSON of LatLng[]), lowercase hex
-     areaHectares, // number
-     fundingGoal, // number, LKR
-     documentHashes, // fileHash of each document, in the order sent
+     areaHectares, // string, exactly 4 decimal places, e.g. "121.6789" (Decimal(12, 4))
+     fundingGoal, // string, exactly 2 decimal places, e.g. "12000000.00" (LKR, Decimal(14, 2))
+     documentHashes, // fileHash of each document, sorted ascending
      registeredAt, // ISO date-time (the project's createdAt)
    });
    ```
+
+   M4 formats both decimals with `toFixed(4)` and `toFixed(2)`, the same strings it saves. To
+   rebuild the payload from a saved row, use `polygon.areaHectares.toFixed(4)` and
+   `project.fundingGoal.toFixed(2)`: a bare `toFixed()` or a raw `Decimal` drops trailing zeros
+   (`"12000000"` instead of `"12000000.00"`), which changes the hash.
 
    The returned `anchorId` is stored on the project.
 
@@ -220,3 +225,7 @@ are JSON without ids and reports have one `photoUrl`, so a Sprint 3 migration wi
 - 2026-11-30: for the M2 marketplace, `ProjectSummary` now includes `district`, `cropType`,
   `photoUrl`, `expectedReturnPct`, `durationMonths` and `anchorId` (moved up from `ProjectDetail`,
   so `ProjectDetail` is unchanged). `listOpen()` now returns `open` and `funded` projects.
+- 2026-12-04: agreed with M5 so audit payloads can be rebuilt from the database.
+  `PROJECT_REGISTERED` now sends `areaHectares` and `fundingGoal` as exact decimal strings at the
+  column scale (4 and 2 decimal places), and `documentHashes` sorted ascending. `POST /projects`
+  rejects a `fundingGoal` with more than 2 decimal places (`400 VALIDATION_ERROR`).
