@@ -140,6 +140,11 @@ What happens:
    });
    ```
 
+   M4 formats both decimals with `toFixed(4)` and `toFixed(2)`, the same strings it saves. To
+   rebuild the payload from a saved row, use `polygon.areaHectares.toFixed(4)` and
+   `project.fundingGoal.toFixed(2)`: a bare `toFixed()` or a raw `Decimal` drops trailing zeros
+   (`"12000000"` instead of `"12000000.00"`), which changes the hash.
+
    The returned `anchorId` is stored on the project.
 
 4. Each document is anchored too:
