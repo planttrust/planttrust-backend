@@ -128,6 +128,16 @@ describe('m1-users', () => {
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
+
+    it('rejects a common password, whatever the capitals (400)', async () => {
+      const res = await register({
+        ...investorBody,
+        email: emailFor('common'),
+        password: 'Password123',
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
   });
 
   describe('POST /login', () => {

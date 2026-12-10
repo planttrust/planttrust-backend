@@ -1,6 +1,6 @@
 # Contract: m1-users
 
-**Owner:** Nimsara · **Last updated:** 2026-11-24
+**Owner:** Nimsara · **Last updated:** 2026-12-09
 
 ## User ids in other modules
 
@@ -27,7 +27,7 @@ interface UserSummary {
 
 - **What it does:** returns what other modules may know about a user, or `null` if the id doesn't exist.
 - **Called by:** M2, M3, M4, M5
-- **Status:** stub (returns a demo user). Real from Sprint 1, reading the `users` table.
+- **Status:** real (since Sprint 1), reads the `users` table.
 - **Returns:** `UserSummary | null`. `verified` is `true` for everyone until Sprint 3 (same as `getVerified`).
 
 ### `userService.getVerified(userId: string): Promise<UserSummary | null>`
@@ -36,6 +36,7 @@ interface UserSummary {
   "Verified" means KYC approved (investor) or company approval (company).
 - **Called by:** M2 (before investing), M4 (before registering a project)
 - **Status:** stub (everyone counts as verified) until the admin review queue in Sprint 3.
+  M4 already calls it in `POST /api/geofencing/projects`.
 - **Returns:** same as `getById`.
 
 ### Planned
@@ -69,12 +70,12 @@ Base path: `/api/users`
 interface RegisterInput {
   role: 'investor' | 'company'; // admins and regulators are never created here
   name: string; // 2–100 chars
-  email: string; // saved lowercase
-  password: string; // 8–72 chars (72 is bcrypt's limit)
+  email: string; // saved lowercase, at most 254 chars
+  password: string; // 8–72 chars and at most 72 bytes (bcrypt's limit; Sinhala and Tamil letters are 3 bytes each); not a common password
   company?: {
     // required when role is 'company', not allowed otherwise
     companyName: string; // 2–200 chars
-    registrationNumber: string; // e.g. "PV 12345"
+    registrationNumber: string; // 2–50 chars, e.g. "PV 12345"
     contactEmail: string;
   };
 }
@@ -92,10 +93,13 @@ interface LoginInput {
 - Logs the new user in straight away (sets the cookie), so onboarding continues without a second login.
 - `400 VALIDATION_ERROR`: invalid input, or `company` missing for a company / sent for an investor.
 - `403 FORBIDDEN`: `role` is `admin` or `regulator`.
-- `409 CONFLICT`: the email or the company registration number is already used.
+- `409 CONFLICT`: `"An account with this email already exists"` or
+  `"A company with this registration number is already registered"`.
+- `429 TOO_MANY_REQUESTS`: more than 5 sign-ups from one IP in an hour.
 
 ### `POST /login`
 
+0. More than 10 login attempts from one IP in 15 minutes → `429 "Too many login attempts, please try again later"`.
 1. Wrong email **or** wrong password → `401 "Invalid credentials"` (same message for both, so nobody can
    find out which emails exist).
 2. Right password but the account's role is not the chosen `role` → `403`, e.g.
@@ -111,6 +115,7 @@ find out who is logged in.
 ### Errors
 
 All errors use the shared shape `{ error: { code, message, details? } }`.
+The per-IP limits live in `src/shared/rateLimit.ts` and are off in tests.
 
 ### Planned
 
@@ -149,3 +154,6 @@ Planned tables: `documents` (Sprint 2), `email_verifications` (Sprint 2), `staff
 - 2026-11-19: login session moved to an httpOnly cookie; added `POST /logout` and the `/me` response shape.
 - 2026-11-24: Sprint 1 routes and request/response shapes, login role check, the M1 tables, the user-id
   rule for other modules, and the planned email verification and staff invitations.
+- 2026-12-09: `getById` is real; noted the sign-up limits in bytes and lengths, the exact 409 messages,
+  the per-IP rate limits (429), and that M4 already calls `getVerified`.
+- 2026-12-10: sign-up refuses common passwords such as `password123` (any capitals) with `400 VALIDATION_ERROR`.
