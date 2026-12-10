@@ -9,6 +9,7 @@ import {
 } from '../../shared/auth';
 import { forbidden, unauthorized } from '../../shared/errors';
 import { loginAccount, registerAccount } from './m1.accounts';
+import { isCommonPassword } from './commonPasswords';
 import { userService } from './m1.service';
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -20,6 +21,9 @@ const newPassword = z
   .max(72)
   .refine((p) => Buffer.byteLength(p, 'utf8') <= 72, {
     message: 'Password is too long (max 72 bytes)',
+  })
+  .refine((p) => !isCommonPassword(p), {
+    message: 'This password is too common. Choose a different one.',
   });
 
 const companyDetails = z.object({

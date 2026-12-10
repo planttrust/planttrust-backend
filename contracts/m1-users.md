@@ -71,7 +71,7 @@ interface RegisterInput {
   role: 'investor' | 'company'; // admins and regulators are never created here
   name: string; // 2–100 chars
   email: string; // saved lowercase, at most 254 chars
-  password: string; // 8–72 chars and at most 72 bytes (bcrypt's limit; Sinhala and Tamil letters are 3 bytes each)
+  password: string; // 8–72 chars and at most 72 bytes (bcrypt's limit; Sinhala and Tamil letters are 3 bytes each); not a common password
   company?: {
     // required when role is 'company', not allowed otherwise
     companyName: string; // 2–200 chars
@@ -156,3 +156,4 @@ Planned tables: `documents` (Sprint 2), `email_verifications` (Sprint 2), `staff
   rule for other modules, and the planned email verification and staff invitations.
 - 2026-12-09: `getById` is real; noted the sign-up limits in bytes and lengths, the exact 409 messages,
   the per-IP rate limits (429), and that M4 already calls `getVerified`.
+- 2026-12-10: sign-up refuses common passwords such as `password123` (any capitals) with `400 VALIDATION_ERROR`.
