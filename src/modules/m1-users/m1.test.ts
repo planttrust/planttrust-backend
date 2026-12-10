@@ -129,14 +129,20 @@ describe('m1-users', () => {
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
 
-    it('rejects a common password, whatever the capitals (400)', async () => {
+    it.each([
+      ['capitals', 'Password123'],
+      ['spaces around it', '  password123  '],
+    ])('rejects a common password with %s (400)', async (_case, commonPassword) => {
       const res = await register({
         ...investorBody,
         email: emailFor('common'),
-        password: 'Password123',
+        password: commonPassword,
       });
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      expect(res.body.error.details.fieldErrors.password).toContain(
+        'This password is too common. Choose a different one.',
+      );
     });
   });
 
