@@ -82,6 +82,19 @@ export interface Listing {
 
 `fundedAmount` is the sum of `Investment.amount` for the project where the escrow state is `COMMITTED`, `LOCKED` or `RELEASED`. `PENDING` and `CANCELLED` investments are not counted.
 
+**reservedAmount and available funding (Sprint 2):**
+
+`reservedAmount` is a separate, internal calculation used only to accept new investments. It is the sum of `Investment.amount` for the project where the escrow state is `PENDING`, `COMMITTED`, `LOCKED` or `RELEASED`. `CANCELLED` investments are not counted, so cancelling releases the reserved capacity.
+
+`available funding = fundingGoal - reservedAmount`
+
+| Value            | Escrow states counted                        | Used for                                   |
+| ---------------- | -------------------------------------------- | ------------------------------------------ |
+| `fundedAmount`   | `COMMITTED`, `LOCKED`, `RELEASED`            | Public listing field, progress, `funded`   |
+| `reservedAmount` | `PENDING`, `COMMITTED`, `LOCKED`, `RELEASED` | Capacity check when creating an investment |
+
+`reservedAmount` is not returned by the API and does not change the definition of `fundedAmount`. The check runs inside the same database transaction that creates the investment and its `PENDING` escrow, after a PostgreSQL transaction-level advisory lock keyed by `projectId` (`pg_advisory_xact_lock`) is taken. Requests for the same project are serialized; different projects do not block each other.
+
 Do not add a `fundedAmount` or `funded` column to M4's projects table.
 
 The frontend calculates funding progress using:
@@ -191,7 +204,7 @@ export type EscrowState = 'PENDING' | 'COMMITTED' | 'LOCKED' | 'RELEASED' | 'CAN
 - Who may trigger a change is checked in the service layer (`m2.escrowService.ts`) and again against the state inside the transaction, not in the state machine.
 - Audit events are sent only after the transaction commits. A failed audit call never undoes the state change.
 - Money is simulated. No real money moves.
-- Investments are rejected when `amount <= 0`, when the listing status is not `open` (M4 status is not `open`, or `fundedAmount >= fundingGoal`), or when the amount is more than the remaining funding (`fundingGoal - fundedAmount`).
+- Investments are rejected when `amount <= 0`, when the M4 project status is not `open`, or when the amount is more than the available funding (`fundingGoal - reservedAmount`, see 2.1). The capacity check runs inside the investment-creation transaction under the per-project advisory lock, so concurrent requests cannot together exceed the funding goal. This check uses `reservedAmount`; it does not use or change `fundedAmount`.
 
 ---
 
@@ -304,11 +317,168 @@ All routes require login (401 when not logged in). The role differs per route, a
 
 - Validate the project through M4's `projectService.getById()`.
 - Validate the investor through M1's `userService.getVerified()`.
-- Read the Trust Index through M5's `trustIndexService.get(companyId)` and store it as `trustIndexSnapshot`.
+- Read the Trust Index through M5's `trustIndexService.get(companyId)` and store its `.score` as `trustIndexSnapshot`.
 - Create the Investment and the PENDING EscrowRecord in one transaction.
-- After the transaction commits, send `INVESTMENT_CREATED` to M5.
+- After the transaction commits, send `INVESTMENT_CREATED` to M5. A failed audit call is logged and never undoes the investment.
 
-Detailed request and response formats are finalized in Sprint 2.
+#### 3.4.1 Response formats (Sprint 2)
+
+All amounts are LKR numbers. All timestamps are ISO 8601 UTC strings. Error bodies use the common shape `{ "error": { "code", "message", "details" } }`.
+
+**InvestmentView** (used by create and `mine`):
+
+```ts
+interface InvestmentView {
+  id: string;
+  investorId: string;
+  projectId: string;
+  amount: number;
+  trustIndexSnapshot: number | null;
+  state: EscrowState; // the state of the escrow record
+  createdAt: string;
+}
+```
+
+**POST /investments**
+
+Request body: `{ "projectId": string, "amount": number }`. Any other field (for example `investorId`) is ignored.
+
+HTTP 201:
+
+```json
+{
+  "id": "investment-id",
+  "investorId": "investor-id",
+  "projectId": "project-id",
+  "amount": 10000,
+  "trustIndexSnapshot": 50,
+  "state": "PENDING",
+  "createdAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+`state` is always `PENDING` on creation.
+
+**POST /investments/:id/commit**
+
+No request body. HTTP 200:
+
+```json
+{ "state": "LOCKED" }
+```
+
+`state` is `LOCKED` when the automatic lock happens. It is `COMMITTED` when the lock does not happen: the M4 project is not `open` or cannot be found (see 2.3). A retry on a `COMMITTED` escrow performs only the lock and returns `LOCKED` or `COMMITTED`. The answer is the same for the same escrow state and project status.
+
+**POST /investments/:id/cancel**
+
+No request body (free text is not accepted, see 2.3). HTTP 200:
+
+```json
+{ "state": "CANCELLED" }
+```
+
+**GET /investments/mine**
+
+HTTP 200: an array of `InvestmentView`, newest first. The array is empty when the investor has no investments. Only the logged-in investor's investments are returned.
+
+```json
+[
+  {
+    "id": "investment-id",
+    "investorId": "investor-id",
+    "projectId": "project-id",
+    "amount": 10000,
+    "trustIndexSnapshot": 50,
+    "state": "LOCKED",
+    "createdAt": "2026-12-17T10:00:00.000Z"
+  }
+]
+```
+
+**GET /investments/:id**
+
+HTTP 200: an `InvestmentView` plus `transitions[]`, the escrow transition history, oldest first. The initial PENDING state has no row (see 5.3), so `transitions` is empty until the first commit or cancel.
+
+```ts
+interface InvestmentDetailView extends InvestmentView {
+  transitions: {
+    id: string; // the refId of the ESCROW_STATE_CHANGED event
+    from: EscrowState | null;
+    to: EscrowState;
+    actorId: string; // user id, or 'system' for the automatic lock
+    reason: string; // fixed server text
+    reportId: string | null; // set only on release
+    previousHash: string; // 64 hex characters; ZERO_HASH for the first row
+    transitionHash: string;
+    createdAt: string;
+  }[];
+}
+```
+
+```json
+{
+  "id": "investment-id",
+  "investorId": "investor-id",
+  "projectId": "project-id",
+  "amount": 10000,
+  "trustIndexSnapshot": 50,
+  "state": "LOCKED",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "transitions": [
+    {
+      "id": "transition-1",
+      "from": "PENDING",
+      "to": "COMMITTED",
+      "actorId": "investor-id",
+      "reason": "Investor committed funds",
+      "reportId": null,
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transitionHash": "3f2a9c4e8b1d7065a4c3e2f1b0d9c8a7f6e5d4c3b2a1908f7e6d5c4b3a291807",
+      "createdAt": "2026-12-17T10:01:00.000Z"
+    },
+    {
+      "id": "transition-2",
+      "from": "COMMITTED",
+      "to": "LOCKED",
+      "actorId": "system",
+      "reason": "Automatic lock after commit while the listing is open",
+      "reportId": null,
+      "previousHash": "3f2a9c4e8b1d7065a4c3e2f1b0d9c8a7f6e5d4c3b2a1908f7e6d5c4b3a291807",
+      "transitionHash": "9b8a7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f3021120314253647586a",
+      "createdAt": "2026-12-17T10:01:00.001Z"
+    }
+  ]
+}
+```
+
+#### 3.4.2 Validation and authorization
+
+Checks run in this order: login (401), role (403), request validation (400), then the service checks.
+
+**POST /investments validation:**
+
+| Check                                                                        | Status |
+| ---------------------------------------------------------------------------- | ------ |
+| `projectId` missing or not a non-empty string                                | 400    |
+| `amount` missing, not a number (a string is rejected), `<= 0`, or above 1e15 | 400    |
+| `amount` has more than two decimal places                                    | 400    |
+| Investor not found, not role `investor`, or not verified (`getVerified()`)   | 403    |
+| Project not found                                                            | 404    |
+| M4 project status is not `open` (draft, funded, completed)                   | 409    |
+| Available funding (`fundingGoal - reservedAmount`) is `<= 0`                 | 409    |
+| `amount` is more than the available funding                                  | 409    |
+
+The investor is read from the token only (`req.user.id`).
+
+**Authorization per route:**
+
+| Route                          | Not logged in | Allowed roles       | Other rules                                                                                                                                                                                  |
+| ------------------------------ | ------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /investments`            | 401           | `investor`          | Other roles get 403.                                                                                                                                                                         |
+| `POST /investments/:id/commit` | 401           | `investor`          | Admin and other roles get 403. Another investor's investment gets 403. Unknown id gets 404.                                                                                                  |
+| `POST /investments/:id/cancel` | 401           | `investor`, `admin` | Investor: own investment only (403 otherwise), from `PENDING` or `COMMITTED`. From `LOCKED` an investor gets 403; admin may cancel. `RELEASED` and `CANCELLED` get 409. Unknown id gets 404. |
+| `GET /investments/mine`        | 401           | `investor`          | Admin and other roles get 403.                                                                                                                                                               |
+| `GET /investments/:id`         | 401           | `investor`, `admin` | Investor: own investment only (403 otherwise). Admin may view any. `regulator` and `company` get 403. Unknown id gets 404.                                                                   |
 
 ### 3.5 GET /escrow/:projectId/history
 
@@ -893,3 +1063,4 @@ These items need agreement from other module owners. Until an owner confirms, th
 - 2026-12-17: Sprint 2 escrow state machine. Section 5.3 now defines the exact hash fields, the `ZERO_HASH` genesis rule (no `null -> PENDING` row), the canonical serialization and the monotonic `createdAt` ordering. Section 2.3 now describes compare-and-set before insert, the retry of commit when the automatic lock failed, and where authorization is checked.
 - 2026-12-17: Commit when the M4 project is not `open` returns 200 `COMMITTED` (also on retry). The automatic lock depends on the M4 project status, not on the derived listing status. Cancellation reasons are fixed server text. Recorded the missing M5 audit retry as an outstanding concern (6.4).
 - 2026-12-17: Documentation corrections. Section 8: replaced "Committing twice gets 409" with the real retry behaviour (`COMMITTED` retry is idempotent and may complete the lock; `LOCKED`, `RELEASED` and `CANCELLED` get 409). Section 3.4: authentication and roles are now described per route (admin may cancel and view any investment). Section 3.7: "project not open" is 409 on create only; commit with a non-open M4 project stays 200 `COMMITTED`. Section 9: agreement #10 (M5 deduplication) is now Agreed; #11 stays Pending. D1 stays pending with M4, does not block Sprint 2 create, commit and cancel, and must be resolved before Sprint 3 release (agreement #4, Sections 2.2 and 7).
+- 2026-12-17: Sprint 2 investment API. Section 3.4 now documents the actual response formats (create, commit, cancel, `mine`, detail with `transitions[]`) in 3.4.1, and the validation errors and per-route authorization in 3.4.2. No agreed decision was changed and the escrow state machine is unchanged.
