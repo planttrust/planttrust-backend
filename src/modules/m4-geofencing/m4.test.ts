@@ -352,10 +352,23 @@ describe('m4-geofencing', () => {
 
     it('says a photo taken inside the land is inside', async () => {
       const { body: project } = await register(tokenA, { ...validBody, title: 'Photo inside' });
-      const data = buildJpeg({ lat: 7.295, lng: 80.635 });
+      const data = buildJpeg({
+        lat: 7.295,
+        lng: 80.635,
+        takenAt: '2026:12:10 09:30:00',
+        offset: '+05:30',
+        make: 'Google',
+        model: 'Pixel 8',
+      });
       const res = await checkPhotoRequest(tokenA, project.id, jpeg(data));
       expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({ projectId: project.id, hasGps: true, inside: true });
+      expect(res.body).toMatchObject({
+        projectId: project.id,
+        hasGps: true,
+        inside: true,
+        takenAt: '2026-12-10T04:00:00.000Z',
+        device: 'Google Pixel 8',
+      });
       expect(res.body.lat).toBeCloseTo(7.295, 5);
       expect(res.body.lng).toBeCloseTo(80.635, 5);
       expect(res.body.photoHash).toBe(createHash('sha256').update(data).digest('hex'));
@@ -382,6 +395,8 @@ describe('m4-geofencing', () => {
         lat: null,
         lng: null,
         inside: null,
+        takenAt: null,
+        device: null,
       });
       expect(res.body.photoHash).toMatch(/^[0-9a-f]{64}$/);
     });

@@ -192,8 +192,9 @@ interface ProjectDetail extends ProjectSummary {
 - `multipart/form-data` with two fields: `projectId` (text) and `photo` (the file).
 - The file goes through the shared upload helper: JPEG, PNG or PDF, at most 10 MB. Only a JPEG can
   carry a GPS position here; other types are accepted but report `hasGps: false`.
-- The server reads the GPS position from the photo's EXIF data and runs the same point-in-polygon
-  test as `POST /check` (a point on the edge counts as inside). Nothing is saved yet: Sprint 3
+- The server reads the GPS position, the time the photo was taken and the camera from the photo's
+  EXIF data, and runs the same point-in-polygon test as `POST /check` (a point on the edge counts
+  as inside). Nothing is saved yet: Sprint 3
   progress reports will store the result.
 - Only the company that owns the project can check photos for it.
 
@@ -205,8 +206,14 @@ interface PhotoCheckResult {
   lat: number | null; // null when the photo has no GPS position
   lng: number | null;
   inside: boolean | null; // null when the photo has no GPS position
+  takenAt: string | null; // ISO date-time (UTC) of the EXIF DateTimeOriginal; null if missing
+  device: string | null; // camera make and model, e.g. "Google Pixel 8"; null if missing
 }
 ```
+
+`takenAt` uses the photo's `OffsetTimeOriginal` tag for the time zone. Most cameras don't write it,
+so without it the time is read as Sri Lanka time (+05:30). Time and device are returned even when
+the photo has no GPS position.
 
 - `200 PhotoCheckResult`. A photo without a GPS position is not an error: `hasGps: false`,
   `inside: null`, so the client can ask for a different photo.
@@ -231,6 +238,10 @@ Defined in `prisma/schema/m4-geofencing.prisma`. Other modules never read them d
 | `ProjectPolygon`  | `project_polygons`  | one per project: boundary points, centroid, bounding box, area |
 | `ProjectDocument` | `project_documents` | land documents: `documentType`, `name`, `url`, `fileHash`      |
 | `ProgressReport`  | `progress_reports`  | used from Sprint 3; geotagged photo + `insideBoundary` result  |
+
+`progress_reports` also has the photo metadata columns `photoHash`, `photoTakenAt` and
+`photoDevice` (added in Sprint 2, nullable). `POST /photos/check` does not write them yet:
+Sprint 3 progress reports will.
 
 Enums: `ProjectStatus` (`draft`, `open`, `funded`, `completed`), `ProjectDocumentType` (`LAND_DEED`,
 `SURVEY_PLAN`, `OTHER`), `ReportStatus` (`pending`, `verified`, `rejected`, `flagged`).
@@ -259,5 +270,7 @@ are JSON without ids and reports have one `photoUrl`, so a Sprint 3 migration wi
   `PROJECT_REGISTERED` now sends `areaHectares` and `fundingGoal` as exact decimal strings at the
   column scale (4 and 2 decimal places), and `documentHashes` sorted ascending. `POST /projects`
   rejects a `fundingGoal` with more than 2 decimal places (`400 VALIDATION_ERROR`).
-- 2026-12-22: Sprint 2: `POST /photos/check` (company only, owner only). Reads the GPS position
-  from a JPEG's EXIF data and tests it against the project boundary. No schema change.
+- 2026-12-22: Sprint 2: `POST /photos/check` (company only, owner only). Reads the GPS position,
+  time taken and device from a JPEG's EXIF data and tests the position against the project
+  boundary. Migration `m4_photo_metadata` adds nullable `photoHash`, `photoTakenAt` and
+  `photoDevice` to `progress_reports`.

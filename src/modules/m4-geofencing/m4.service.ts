@@ -9,7 +9,7 @@ import { forbidden, notFoundError } from '../../shared/errors';
 import { prisma } from '../../shared/prisma';
 import { userService } from '../m1-users/m1.service';
 import { auditService } from '../m5-audit/m5.service';
-import { readGpsFromJpeg } from './m4.exif';
+import { readPhotoMetadata } from './m4.exif';
 import {
   areaHectares,
   boundingBox,
@@ -274,10 +274,13 @@ export interface PhotoCheckResult {
   lat: number | null;
   lng: number | null;
   inside: boolean | null; // null when the photo has no GPS position
+  takenAt: string | null; // ISO date-time (UTC) from the photo's EXIF data, if present
+  device: string | null; // camera make and model, if present
 }
 
 /**
- * Reads the GPS position from a geotagged photo and tests it against the project's boundary.
+ * Reads the GPS position, time taken and device from a photo's EXIF data and tests the position
+ * against the project's boundary.
  * Only the project's own company may check photos for it. Nothing is saved: Sprint 3 progress
  * reports will store the result.
  */
@@ -294,9 +297,18 @@ export async function checkPhoto(
   if (project.companyId !== companyId) throw forbidden('This is not your project');
 
   const photoHash = createHash('sha256').update(photo).digest('hex');
-  const gps = readGpsFromJpeg(photo);
+  const { gps, takenAt, device } = readPhotoMetadata(photo);
   if (!gps) {
-    return { projectId, photoHash, hasGps: false, lat: null, lng: null, inside: null };
+    return {
+      projectId,
+      photoHash,
+      hasGps: false,
+      lat: null,
+      lng: null,
+      inside: null,
+      takenAt,
+      device,
+    };
   }
   const ring = project.polygon.points as unknown as LatLng[];
   return {
@@ -306,6 +318,8 @@ export async function checkPhoto(
     lat: gps.lat,
     lng: gps.lng,
     inside: isPointInPolygon(gps, ring, project.polygon),
+    takenAt,
+    device,
   };
 }
 
