@@ -701,6 +701,28 @@
               }
             }
           ]
+        },
+        {
+          "name": "Recent audit events",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/audit/dashboard/events",
+            "description": "Regulator only. Returns up to 20 recent audit events with anchoring metadata."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns up to 20 events', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.be.an('array').with.lengthOf.at.most(20);",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
