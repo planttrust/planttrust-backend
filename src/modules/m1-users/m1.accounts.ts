@@ -79,6 +79,7 @@ export async function loginAccount(data: LoginData): Promise<AccountResult> {
 export type ApplicationStatus = 'pending' | 'changes_required' | 'approved' | 'rejected';
 
 export interface MeResult extends AccountResult {
+  emailVerified: boolean;
   /** Only for company accounts. */
   company?: {
     companyName: string;
@@ -95,11 +96,17 @@ export async function getMe(userId: string): Promise<MeResult | null> {
       id: true,
       role: true,
       name: true,
+      emailVerifiedAt: true,
       company: { select: { companyName: true, registrationNumber: true, kycStatus: true } },
     },
   });
   if (!user) return null;
-  const me: MeResult = { id: user.id, role: user.role, name: user.name };
+  const me: MeResult = {
+    id: user.id,
+    role: user.role,
+    name: user.name,
+    emailVerified: user.emailVerifiedAt !== null,
+  };
   if (user.company) {
     me.company = {
       companyName: user.company.companyName,

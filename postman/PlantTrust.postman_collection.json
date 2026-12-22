@@ -58,7 +58,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"role\": \"investor\",\n  \"name\": \"Postman Investor\",\n  \"email\": \"{{$randomEmail}}\",\n  \"password\": \"postman-pass-1\"\n}",
+              "raw": "{\n  \"role\": \"investor\",\n  \"name\": \"Postman Investor\",\n  \"email\": \"postman-{{$guid}}@planttrust.test\",\n  \"password\": \"postman-pass-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -93,7 +93,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"role\": \"company\",\n  \"name\": \"Postman Company Rep\",\n  \"email\": \"{{$randomEmail}}\",\n  \"password\": \"postman-pass-1\",\n  \"company\": {\n    \"companyName\": \"Postman Estates (Pvt) Ltd\",\n    \"registrationNumber\": \"PV-{{$randomInt}}{{$randomInt}}\",\n    \"contactEmail\": \"{{$randomEmail}}\"\n  }\n}",
+              "raw": "{\n  \"role\": \"company\",\n  \"name\": \"Postman Company Rep\",\n  \"email\": \"postman-{{$guid}}@planttrust.test\",\n  \"password\": \"postman-pass-1\",\n  \"company\": {\n    \"companyName\": \"Postman Estates (Pvt) Ltd\",\n    \"registrationNumber\": \"PV-{{$randomInt}}{{$randomInt}}\",\n    \"contactEmail\": \"postman-{{$guid}}@planttrust.test\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -209,6 +209,60 @@
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));",
                   "pm.test('has a reading status', () => pm.expect(['processing', 'read', 'needs_review', 'failed']).to.include(pm.response.json().status));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send verification code",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/users/verify-email/send",
+            "description": "Logged in as the company registered above (not verified yet). Locally the email with the 6-digit code is printed in the backend terminal. Sending again within a minute gives 429."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify email: wrong code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/verify-email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "A wrong code gives 400 with the tries left. Put the code from the terminal here to verify for real (204)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 400', () => pm.response.to.have.status(400));",
+                  "pm.test('says it is not right', () => pm.expect(pm.response.json().error.message).to.include('not right'));"
                 ]
               }
             }

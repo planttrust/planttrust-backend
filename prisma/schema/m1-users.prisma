@@ -38,7 +38,8 @@ model User {
   company   Company?
   admin     Admin?
   documents      CompanyDocument[]
-  passwordResets PasswordReset[]
+  passwordResets     PasswordReset[]
+  emailVerifications EmailVerification[]
 
   @@map("users")
 }
@@ -124,4 +125,19 @@ model PasswordReset {
 
   @@index([userId])
   @@map("password_resets")
+}
+
+model EmailVerification {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String // HMAC of the code, never the code
+  expiresAt DateTime // 10 minutes after it was made
+  attempts  Int       @default(0) // wrong tries; 5 = the code stops working
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verifications")
 }
