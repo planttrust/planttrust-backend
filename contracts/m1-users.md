@@ -64,7 +64,7 @@ Base path: `/api/users`
 | POST   | `/register`      | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
 | POST   | `/login`         | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
 | POST   | `/logout`        | none          | –                                 | `204`                             |
-| GET    | `/me`            | `requireAuth` | –                                 | `{ id, role, name }`              |
+| GET    | `/me`            | `requireAuth` | –                                 | `MeResult`                        |
 | POST   | `/documents`     | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
 | GET    | `/documents`     | company       | –                                 | `DocumentView[]`                  |
 | GET    | `/documents/:id` | company       | –                                 | `DocumentDetail`                  |
@@ -112,8 +112,30 @@ interface LoginInput {
 
 ### `GET /me`
 
-Returns `{ id, role, name }` for the logged-in user, or `401`. The frontend's `AuthProvider` calls it to
-find out who is logged in.
+Returns the logged-in user, or `401`. The frontend's `AuthProvider` calls it to find out who is logged in.
+
+```ts
+interface MeResult {
+  id: string;
+  role: 'investor' | 'company' | 'admin' | 'regulator';
+  name: string;
+  company?: {
+    // only for company accounts
+    companyName: string;
+    registrationNumber: string;
+    applicationStatus: 'pending' | 'changes_required' | 'approved' | 'rejected';
+  };
+}
+```
+
+Application status (stored as `companies.kycStatus`):
+
+- `pending`: every new company; waiting for an admin to check its documents
+- `changes_required`: the admin asked the company to fix or add something
+- `approved`: the company is verified and can register projects for funding
+- `rejected`: the company can't be accepted
+
+Until the admin review queue (Sprint 3), every company stays `pending`.
 
 ### Company documents (Sprint 2)
 
@@ -189,7 +211,7 @@ Defined in `prisma/schema/m1-users.prisma`. Other modules never read them direct
 | `CompanyDocument` | `company_documents` | uploaded documents: type, file hash, storage path, status, read text; one row per file per company |
 
 Enums: `UserRole` (`investor`, `company`, `admin`, `regulator`), `UserStatus` (`active`, `suspended`),
-`KycStatus` (`pending`, `approved`, `rejected`), `CompanyDocumentType` (`BUSINESS_REGISTRATION`, `LAND_DEED`,
+`KycStatus` (`pending`, `changes_required`, `approved`, `rejected`), `CompanyDocumentType` (`BUSINESS_REGISTRATION`, `LAND_DEED`,
 `OTHER`), `DocumentStatus` (`processing`, `read`, `needs_review`, `failed`).
 
 `users.emailVerifiedAt` stays empty until email verification in Sprint 2. Regulators have no profile table.
@@ -212,3 +234,5 @@ Planned tables: `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3)
 - 2026-12-10: sign-up refuses common passwords such as `password123` (any capitals) with `400 VALIDATION_ERROR`.
 - 2026-12-22: company documents: `POST /documents`, `GET /documents`, `GET /documents/:id`, the
   `company_documents` table, background reading (OCR) and `DOCUMENT_UPLOADED` anchoring.
+- 2026-12-22: `GET /me` returns `company` with `applicationStatus` for company accounts; new status
+  `changes_required`.

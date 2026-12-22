@@ -117,6 +117,26 @@
           ]
         },
         {
+          "name": "Me (company)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/me",
+            "description": "The company just registered above. Companies also get company.applicationStatus: pending until an admin reviews them (Sprint 3)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('new companies are pending', () => pm.expect(pm.response.json().company.applicationStatus).to.eql('pending'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Upload company document",
           "request": {
             "method": "POST",

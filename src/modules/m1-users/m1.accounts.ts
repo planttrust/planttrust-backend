@@ -74,3 +74,38 @@ export async function loginAccount(data: LoginData): Promise<AccountResult> {
 
   return { id: user.id, role: user.role, name: user.name };
 }
+
+export type ApplicationStatus = 'pending' | 'changes_required' | 'approved' | 'rejected';
+
+export interface MeResult extends AccountResult {
+  /** Only for company accounts. */
+  company?: {
+    companyName: string;
+    registrationNumber: string;
+    applicationStatus: ApplicationStatus;
+  };
+}
+
+/** The logged-in user for GET /me; companies also get their application status. */
+export async function getMe(userId: string): Promise<MeResult | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      role: true,
+      name: true,
+      company: { select: { companyName: true, registrationNumber: true, kycStatus: true } },
+    },
+  });
+  if (!user) return null;
+  const me: MeResult = { id: user.id, role: user.role, name: user.name };
+  if (user.company) {
+    me.company = {
+      companyName: user.company.companyName,
+      registrationNumber: user.company.registrationNumber,
+      // Stored as kycStatus; a company sees it as its application.
+      applicationStatus: user.company.kycStatus,
+    };
+  }
+  return me;
+}

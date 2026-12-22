@@ -18,6 +18,7 @@ enum UserStatus {
 
 enum KycStatus {
   pending
+  changes_required // the admin asked the company to fix or add something (set in Sprint 3)
   approved
   rejected
 }

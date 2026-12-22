@@ -10,10 +10,9 @@ import {
 } from '../../shared/auth';
 import { badRequest, forbidden, unauthorized } from '../../shared/errors';
 import { upload } from '../../shared/upload';
-import { loginAccount, registerAccount } from './m1.accounts';
+import { getMe, loginAccount, registerAccount } from './m1.accounts';
 import { isCommonPassword } from './commonPasswords';
 import { getDocument, listDocuments, uploadDocument } from './m1.documents';
-import { userService } from './m1.service';
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const name = z.string().trim().min(2).max(100);
@@ -100,10 +99,12 @@ m1Router.post('/logout', (_req, res) => {
   res.status(204).end();
 });
 
+/** The logged-in user; companies also get their application status. */
 m1Router.get('/me', requireAuth, async (req, res) => {
-  const user = req.user ? await userService.getById(req.user.id) : null;
-  if (!user) throw unauthorized();
-  res.json({ id: user.id, role: user.role, name: user.name });
+  if (!req.user) throw unauthorized();
+  const me = await getMe(req.user.id);
+  if (!me) throw unauthorized();
+  res.json(me);
 });
 
 // Company documents (Sprint 2). Companies only; admins get a review queue in Sprint 3.
