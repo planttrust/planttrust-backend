@@ -363,7 +363,122 @@
                   "pm.test('responds 200', () => pm.response.to.have.status(200));",
                   "const body = pm.response.json();",
                   "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
-                  "pm.test('returns the projects as data', () => pm.expect(body.result.structuredContent.projects).to.be.an('array'));"
+                  "pm.test('returns the projects as data', () => pm.expect(body.result.structuredContent.projects).to.be.an('array'));",
+                  "// Saves the first open project for the get_project, get_escrow_status and get_trust_index requests.",
+                  "if (body.result.structuredContent.projects.length > 0) {",
+                  "  pm.collectionVariables.set('m3ProjectId', body.result.structuredContent.projects[0].projectId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call get_project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 3,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_project\",\n    \"arguments\": {\n      \"projectId\": \"{{m3ProjectId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the get_project tool: one project's details from M4's projectService.getById(). Drafts and completed projects are only shown to the owner company, admins and regulators; anyone else gets \"I could not find that project.\". Run \"RPC tools/call list_open_projects\" first: it saves an open project in m3ProjectId. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('returns the project', () => pm.expect(body.result.structuredContent.project.id).to.eql(pm.collectionVariables.get('m3ProjectId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call get_escrow_status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 4,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_escrow_status\",\n    \"arguments\": {\n      \"projectId\": \"{{m3ProjectId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the get_escrow_status tool: the project's funding totals (goal, raised, remaining, progress) from M2's listingService.getById(). Never single investments. Run \"RPC tools/call list_open_projects\" first: it saves an open project in m3ProjectId. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('returns the funding totals', () => pm.expect(body.result.structuredContent.escrow).to.include.keys('fundingGoal', 'fundedAmount', 'remainingAmount', 'progressPct'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call get_trust_index",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 5,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_trust_index\",\n    \"arguments\": {\n      \"projectId\": \"{{m3ProjectId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the get_trust_index tool: the Trust Index of the project's company from M5's trustIndexService.get(). Until M5's real score exists (Sprint 3) it says \"not calculated yet\" (calculated: false, score: null). Run \"RPC tools/call list_open_projects\" first: it saves an open project in m3ProjectId. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('says whether the score is calculated', () => pm.expect(body.result.structuredContent.trustIndex.calculated).to.be.a('boolean'));"
                 ]
               }
             }
@@ -735,6 +850,10 @@
     },
     {
       "key": "conversationId",
+      "value": ""
+    },
+    {
+      "key": "m3ProjectId",
       "value": ""
     }
   ]

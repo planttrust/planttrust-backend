@@ -125,7 +125,7 @@ interface ToolResult {
 
 ### MCP tools (Sprint 2)
 
-**Status:** agreed here first, built in the next Sprint 2 PRs.
+**Status:** real (since 2026-12-22).
 
 All three are read-only and take the same arguments. Anything else (a missing or non-uuid
 `projectId`, extra fields) is `-32602`.
@@ -258,7 +258,7 @@ nothing is made up. The first matching row wins:
    "estate" or "land" don't count.
 2. If no project is named, the last project of this conversation is used.
 3. If there is none, or two projects match equally well, the reply asks which project is meant and
-   lists the names, with `toolUsed: null` and `data: null`.
+   lists up to 5 names, with `toolUsed: null` and `data: null`.
 
 ### Errors
 
@@ -342,3 +342,4 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
   may see a project, and how `/chat` chooses the tool and the project. `get_project_details` is now
   called `get_project`. The AI model moves to Sprint 4 and `GET /chat/conversations` to Sprint 5, to
   match ClickUp.
+- 2026-12-22: the three Sprint 2 tools and the `/chat` rules are real.
