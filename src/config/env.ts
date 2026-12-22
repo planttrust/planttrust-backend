@@ -12,6 +12,8 @@ const envSchema = z.object({
   RATE_LIMIT_ENABLED: z.stringbool().default(true),
   // How many proxies sit in front of the server (0 locally, 1 behind Render/Nginx), so the real IP is used.
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  // Folder for uploaded files (src/shared/storage.ts), relative to where the server starts.
+  UPLOAD_DIR: z.string().min(1).default('uploads'),
 });
 
 const parsed = envSchema.safeParse(process.env);

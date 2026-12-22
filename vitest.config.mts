@@ -11,6 +11,8 @@ export default defineConfig({
       CORS_ORIGIN: 'http://localhost:3000',
       // Tests send many requests quickly. rateLimit.test.ts turns limits on itself.
       RATE_LIMIT_ENABLED: 'false',
+      // Test uploads go in their own folder (inside the git-ignored uploads/), and are deleted after.
+      UPLOAD_DIR: 'uploads/test',
     },
     restoreMocks: true,
   },

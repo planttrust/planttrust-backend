@@ -117,6 +117,84 @@
           ]
         },
         {
+          "name": "Upload company document",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/users/documents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "documentType",
+                  "value": "LAND_DEED",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/fixtures/sample-document.png"
+                }
+              ]
+            },
+            "description": "Company only (uses the company just registered above). Sends postman/fixtures/sample-document.png; in the Postman app, set Settings → Working directory to the backend folder, or pick the file again. 202 with status \"processing\"; the text is read in the background."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 202', () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.test('is being read', () => pm.expect(body.status).to.eql('processing'));",
+                  "pm.test('has a SHA-256 hash', () => pm.expect(body.fileHash).to.match(/^[0-9a-f]{64}$/));",
+                  "pm.collectionVariables.set('documentId', body.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My documents",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/documents",
+            "description": "The company's own documents, newest first, without the read text."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('includes the uploaded document', () => pm.expect(pm.response.json().map((d) => d.id)).to.include(pm.collectionVariables.get('documentId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get document",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/documents/{{documentId}}",
+            "description": "One document with ocrText and ocrConfidence. Send it again after a few seconds to see status change from processing to read."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('has a reading status', () => pm.expect(['processing', 'read', 'needs_review', 'failed']).to.include(pm.response.json().status));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Login",
           "request": {
             "method": "POST",
@@ -735,6 +813,10 @@
     },
     {
       "key": "conversationId",
+      "value": ""
+    },
+    {
+      "key": "documentId",
       "value": ""
     }
   ]

@@ -33,9 +33,10 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
-  investor Investor?
-  company  Company?
-  admin    Admin?
+  investor  Investor?
+  company   Company?
+  admin     Admin?
+  documents CompanyDocument[]
 
   @@map("users")
 }
@@ -71,4 +72,40 @@ model Admin {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("admins")
+}
+
+enum CompanyDocumentType {
+  BUSINESS_REGISTRATION
+  LAND_DEED
+  OTHER
+}
+
+enum DocumentStatus {
+  processing // just uploaded, being read
+  read // text found
+  needs_review // nothing readable found (e.g. a scanned PDF): a person must look
+  failed // reading crashed
+}
+
+// A file a company uploads (Sprint 2). Sprint 3 adds parsing and the admin review queue.
+model CompanyDocument {
+  id            String              @id @default(uuid()) // refId of M5 DOCUMENT_UPLOADED
+  userId        String // the company's user id
+  documentType  CompanyDocumentType
+  originalName  String // shown to the user only, never used as a file path
+  mimeType      String
+  sizeBytes     Int
+  storagePath   String // random name inside UPLOAD_DIR, never returned by the API
+  fileHash      String // SHA-256 of the file, lowercase hex
+  status        DocumentStatus      @default(processing)
+  ocrText       String? // the text that was read
+  ocrConfidence Float? // 0-100, how sure the reader was (images only)
+  anchorId      String? // M5 receipt; null = still needs anchoring
+  uploadedAt    DateTime            @default(now())
+  processedAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fileHash]) // the same company can't upload the same file twice
+  @@map("company_documents")
 }
