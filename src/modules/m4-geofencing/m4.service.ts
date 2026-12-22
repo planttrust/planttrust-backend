@@ -4,10 +4,12 @@ import {
   type ProjectDocument as ProjectDocumentRow,
   type ProjectPolygon,
 } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { forbidden, notFoundError } from '../../shared/errors';
 import { prisma } from '../../shared/prisma';
 import { userService } from '../m1-users/m1.service';
 import { auditService } from '../m5-audit/m5.service';
+import { readGpsFromJpeg } from './m4.exif';
 import {
   areaHectares,
   boundingBox,
@@ -263,6 +265,48 @@ export async function listCompanyProjects(companyId: string): Promise<ProjectDet
     include: withLand,
   });
   return projects.map(toDetail);
+}
+
+export interface PhotoCheckResult {
+  projectId: string;
+  photoHash: string; // SHA-256 of the uploaded file, lowercase hex
+  hasGps: boolean;
+  lat: number | null;
+  lng: number | null;
+  inside: boolean | null; // null when the photo has no GPS position
+}
+
+/**
+ * Reads the GPS position from a geotagged photo and tests it against the project's boundary.
+ * Only the project's own company may check photos for it. Nothing is saved: Sprint 3 progress
+ * reports will store the result.
+ */
+export async function checkPhoto(
+  companyId: string,
+  projectId: string,
+  photo: Buffer,
+): Promise<PhotoCheckResult> {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { companyId: true, polygon: true },
+  });
+  if (!project?.polygon) throw notFoundError('Project not found');
+  if (project.companyId !== companyId) throw forbidden('This is not your project');
+
+  const photoHash = createHash('sha256').update(photo).digest('hex');
+  const gps = readGpsFromJpeg(photo);
+  if (!gps) {
+    return { projectId, photoHash, hasGps: false, lat: null, lng: null, inside: null };
+  }
+  const ring = project.polygon.points as unknown as LatLng[];
+  return {
+    projectId,
+    photoHash,
+    hasGps: true,
+    lat: gps.lat,
+    lng: gps.lng,
+    inside: isPointInPolygon(gps, ring, project.polygon),
+  };
 }
 
 /** Is the point inside the project's land boundary? */

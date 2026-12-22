@@ -1,6 +1,6 @@
 # Contract: m4-geofencing
 
-**Owner:** Yasuri · **Last updated:** 2026-11-30
+**Owner:** Yasuri · **Last updated:** 2026-12-22
 
 ## Exported functions (for other modules)
 
@@ -51,8 +51,9 @@ Base path: `/api/geofencing`
 | POST   | `/projects`      | `requireAuth`, `requireRole('company')` | `RegisterProjectInput`    | `201` `ProjectDetail`            |
 | GET    | `/projects/mine` | `requireAuth`, `requireRole('company')` | –                         | `ProjectDetail[]` (newest first) |
 | POST   | `/check`         | `requireAuth` (any role)                | `{ projectId, lat, lng }` | `{ projectId, inside }`          |
+| POST   | `/photos/check`  | `requireAuth`, `requireRole('company')` | multipart: see below      | `PhotoCheckResult`               |
 
-Planned: `POST /photos/check` (Sprint 2), progress reports (Sprint 3).
+Planned: progress reports (Sprint 3).
 
 ### Shared types
 
@@ -186,6 +187,35 @@ interface ProjectDetail extends ProjectSummary {
   counts as inside.
 - `200 { projectId, inside: boolean }`, `400` for invalid coordinates, `404` if the project doesn't exist.
 
+### `POST /photos/check`: is a geotagged photo taken inside a project's land?
+
+- `multipart/form-data` with two fields: `projectId` (text) and `photo` (the file).
+- The file goes through the shared upload helper: JPEG, PNG or PDF, at most 10 MB. Only a JPEG can
+  carry a GPS position here; other types are accepted but report `hasGps: false`.
+- The server reads the GPS position from the photo's EXIF data and runs the same point-in-polygon
+  test as `POST /check` (a point on the edge counts as inside). Nothing is saved yet: Sprint 3
+  progress reports will store the result.
+- Only the company that owns the project can check photos for it.
+
+```ts
+interface PhotoCheckResult {
+  projectId: string;
+  photoHash: string; // SHA-256 of the uploaded file, 64 lowercase hex chars
+  hasGps: boolean;
+  lat: number | null; // null when the photo has no GPS position
+  lng: number | null;
+  inside: boolean | null; // null when the photo has no GPS position
+}
+```
+
+- `200 PhotoCheckResult`. A photo without a GPS position is not an error: `hasGps: false`,
+  `inside: null`, so the client can ask for a different photo.
+- `400` when `projectId` or the `photo` file is missing, or the file type is not allowed;
+  `401` without a login; `403` for a non-company role or another company's project;
+  `404` if the project doesn't exist.
+
+`photoHash` is what Sprint 3 will send to M5 in `PROGRESS_REPORT.photoHashes`.
+
 ### Errors
 
 All errors use the shared shape `{ error: { code, message, details? } }`:
@@ -229,3 +259,5 @@ are JSON without ids and reports have one `photoUrl`, so a Sprint 3 migration wi
   `PROJECT_REGISTERED` now sends `areaHectares` and `fundingGoal` as exact decimal strings at the
   column scale (4 and 2 decimal places), and `documentHashes` sorted ascending. `POST /projects`
   rejects a `fundingGoal` with more than 2 decimal places (`400 VALIDATION_ERROR`).
+- 2026-12-22: Sprint 2: `POST /photos/check` (company only, owner only). Reads the GPS position
+  from a JPEG's EXIF data and tests it against the project boundary. No schema change.

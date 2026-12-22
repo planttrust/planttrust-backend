@@ -2,9 +2,10 @@ import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../../shared/auth';
-import { unauthorized } from '../../shared/errors';
+import { badRequest, unauthorized } from '../../shared/errors';
+import { upload } from '../../shared/upload';
 import { validateBoundary } from './m4.geometry';
-import { checkLocation, listCompanyProjects, registerProject } from './m4.service';
+import { checkLocation, checkPhoto, listCompanyProjects, registerProject } from './m4.service';
 
 export const SRI_LANKA_DISTRICTS = [
   'Ampara',
@@ -103,6 +104,8 @@ const checkBody = z.object({
   lng: z.number().min(-180).max(180),
 });
 
+const photoCheckBody = z.object({ projectId: z.string().trim().min(1) });
+
 export const m4Router = Router();
 
 m4Router.get('/health', (_req, res) => {
@@ -120,6 +123,20 @@ m4Router.get('/projects/mine', requireAuth, requireRole('company'), async (req, 
   if (!req.user) throw unauthorized();
   res.json(await listCompanyProjects(req.user.id));
 });
+
+// multipart/form-data: `photo` (JPEG with GPS EXIF) and `projectId`.
+m4Router.post(
+  '/photos/check',
+  requireAuth,
+  requireRole('company'),
+  upload.single('photo'),
+  async (req, res) => {
+    if (!req.user) throw unauthorized();
+    const { projectId } = photoCheckBody.parse(req.body);
+    if (!req.file) throw badRequest('A photo file is required (field "photo")');
+    res.json(await checkPhoto(req.user.id, projectId, req.file.buffer));
+  },
+);
 
 m4Router.post('/check', requireAuth, async (req, res) => {
   const { projectId, lat, lng } = checkBody.parse(req.body);
