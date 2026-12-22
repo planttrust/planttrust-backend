@@ -3,6 +3,9 @@ FROM node:24-alpine AS build
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json ./
+# The postinstall step runs prisma generate, so it needs the schema and config first.
+COPY prisma.config.ts ./
+COPY prisma ./prisma
 RUN npm ci
 COPY . .
 RUN npx prisma generate && npm run build
@@ -13,7 +16,8 @@ RUN apk add --no-cache openssl
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --omit=peer && npm cache clean --force && rm -rf /root/.cache
+# --ignore-scripts: the prisma CLI isn't installed here; the generated client is copied from the build stage.
+RUN npm ci --omit=dev --omit=peer --ignore-scripts && npm cache clean --force && rm -rf /root/.cache
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/dist ./dist
 USER node

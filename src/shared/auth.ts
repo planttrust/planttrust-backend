@@ -20,7 +20,7 @@ export function signToken(user: AuthUser): string {
   });
 }
 
-export const SESSION_COOKIE = 'plantrust_session';
+export const SESSION_COOKIE = 'planttrust_session';
 const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000; // same 8 hours as the token
 
 const cookieOptions = {

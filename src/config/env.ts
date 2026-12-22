@@ -8,6 +8,10 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(16, 'must be at least 16 characters'),
   CORS_ORIGIN: z.url().default('http://localhost:3000'),
   COOKIE_SECURE: z.stringbool().default(false),
+  // Per-IP request limits (src/shared/rateLimit.ts). Tests turn them off.
+  RATE_LIMIT_ENABLED: z.stringbool().default(true),
+  // How many proxies sit in front of the server (0 locally, 1 behind Render/Nginx), so the real IP is used.
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 });
 
 const parsed = envSchema.safeParse(process.env);

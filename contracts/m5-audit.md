@@ -1,6 +1,6 @@
 # Contract: m5-audit
 
-**Owner:** Mirath · **Last updated:** 2026-11-23
+**Owner:** Mirath · **Last updated:** 2026-12-06
 
 ## Exported functions (for other modules)
 
@@ -10,7 +10,7 @@ Other modules import these only from `src/modules/m5-audit/m5.service.ts`.
 
 - **What it does:** Computes and records the SHA-256 hash of an audit event for eventual anchoring on XRPL Testnet.
 - **Called by:** M1, M2, M3 and M4.
-- **Status:** The current Week 0 stub computes a hash but does not persist the event or submit it to XRPL. Database storage is planned for Sprint 1 and XRPL integration for Sprint 2.
+- **Status:** Sprint 1 persists the canonical event hash in PostgreSQL. New records are `pending` with `txHash: null`; the receipt uses the stored UUID as `anchorId`. XRPL submission starts in Sprint 2.
 - **Returns:** `{ anchorId, hash, status: 'pending' | 'anchored', txHash: string | null }`
 - **Signature:** Remains unchanged.
 
@@ -102,9 +102,9 @@ Only M3 anchors this event. It is emitted when a medium/high flag is raised or a
   - `projectId: string`
   - `companyId: string`
   - `polygonHash: string`
-  - `areaHectares: number`
-  - `fundingGoal: number`
-  - `documentHashes: string[]`
+  - `areaHectares: string` (plain decimal with exactly 4 decimal places)
+  - `fundingGoal: string` (LKR as a plain decimal with exactly 2 decimal places)
+  - `documentHashes: string[]` (sort in ascending lexicographical order before calling `auditService.anchor()`)
   - `registeredAt: string` (ISO 8601)
 
 `PROGRESS_REPORT` — Sprints 3–4
@@ -140,7 +140,7 @@ M4 sends hashes rather than raw land boundaries, documents or photographs. SHA-2
 - Represent SHA-256 hashes as lowercase hexadecimal strings.
 - The same canonical event content must produce the same SHA-256 hash.
 - Arrays preserve their defined order; producers must use a consistent order where array ordering is not meaningful.
-- The canonical hashing implementation will be added during Sprint 1. The current stub still uses ordinary `JSON.stringify()`.
+- Prisma Decimal values are represented as exact plain decimal strings. JavaScript numbers remain JSON numbers.
 
 ### Anchor IDs, failures and retries
 
@@ -148,8 +148,8 @@ M4 sends hashes rather than raw land boundaries, documents or photographs. SHA-2
 - Repeated delivery of the same logical event should not create duplicate audit records.
 - If XRPL anchoring fails or is temporarily unavailable, an already persisted audit event remains `pending` and is retried later.
 - Temporary XRPL failures should not cause an otherwise successful business request to fail.
-- The initial database-persistence failure case must be handled explicitly during Sprint 1 design; an event must not be reported as safely recorded if persistence failed.
-- The current Week 0 stub does not yet provide persistence, unique database IDs or retries.
+- Identical canonical hashes share a single stored row and receipt, including when delivered concurrently.
+- Hashing or database failures reject the call. XRPL retries are planned with the Sprint 2 integration.
 
 ### `auditService.mint(investorId: string, projectId: string, stake: number, escrowRef: string): Promise<MintReceipt>`
 
@@ -164,22 +164,84 @@ M4 sends hashes rather than raw land boundaries, documents or photographs. SHA-2
 - **Called by:** M2 (ranking), M3 (assistant).
 - **Status:** Stub returning score 50 until Sprint 3.
 - **Returns:** `{ companyId, score (0–100), components, updatedAt }`
+- When the service reads real Trust Index rows, convert Prisma Decimal scores and any exposed weights to JavaScript numbers at the service or API boundary. The Sprint 1 response shape stays the same.
 
 ## HTTP routes (for the frontend)
 
 Base path: `/api/audit`
 
-| Method | Path      | Auth / role | Request body | Response             |
-| ------ | --------- | ----------- | ------------ | -------------------- |
-| GET    | `/health` | None        | –            | `{ module, status }` |
+| Method | Path            | Auth / role | Request body | Response                 |
+| ------ | --------------- | ----------- | ------------ | ------------------------ |
+| GET    | `/health`       | None        | –            | `200 { module, status }` |
+| GET    | `/verify/:hash` | Public      | –            | `200 AuditVerification`  |
+| GET    | `/dashboard`    | Regulator   | –            | `200 DashboardSummary`   |
 
-Planned: `GET /verify/:hash` and `GET /dashboard` (regulator) in Sprint 1; `GET /trust-index/:companyId` (public) in Sprint 3; `GET /proof/:hash` in Sprint 4.
+### `GET /verify/:hash`
+
+Checks the stored PostgreSQL record by its canonical event hash. Sprint 1 verification does
+not independently verify XRPL transactions. `pending` indicates a stored event awaiting anchoring
+and `anchored` reports the status recorded in the database.
+
+```ts
+interface AuditVerification {
+  hash: string;
+  status: 'pending' | 'anchored';
+  txHash: string | null;
+  ledgerIndex: string | null; // Base-10 string to preserve BigInt precision
+  anchoredAt: string | null; // ISO 8601 timestamp
+}
+```
+
+- `400 VALIDATION_ERROR` if `hash` is not exactly 64 lowercase hexadecimal characters.
+- `404 NOT_FOUND` if no record matches a valid hash.
+
+### `GET /dashboard`
+
+```ts
+interface DashboardSummary {
+  anchoredEvents: number;
+  pendingAnchors: number;
+  companies: TrustIndex[];
+}
+```
+
+`anchoredEvents` and `pendingAnchors` count all audit rows with their respective status, including
+`GENESIS` if present. An empty audit table gives zero for both counts. `companies` is an empty array
+in Sprint 1. Trust Index calculation is planned for Sprint 3.
+
+- `401 UNAUTHORIZED` if credentials are missing or invalid.
+- `403 FORBIDDEN` if the authenticated user lacks the regulator role.
+
+Planned: `GET /trust-index/:companyId` (public) in Sprint 3 and `GET /proof/:hash` in Sprint 4.
 
 ## Database tables (owned by this module)
 
-To be added in Sprint 1 in `prisma/schema/m5-audit.prisma`: audit trail, Merkle batches, Trust Index and Trust Index components.
+The models are defined in `prisma/schema/m5-audit.prisma`.
+
+| Prisma model          | PostgreSQL table         | Purpose, constraints and relationships                                                                                                                                                                                                                                                                                                  |
+| --------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AuditTrail`          | `audit_trails`           | Stores the canonical hash, event type, reference ID, status and optional XRPL metadata. The UUID is the anchor ID. The hash is unique, and `refId` and `status` are indexed. A record can belong to one Merkle batch, and each assigned `leafIndex` is unique within that batch. The relation restricts deletion of referenced batches. |
+| `MerkleBatch`         | `merkle_batches`         | Stores a Merkle root, leaf count, status and optional XRPL metadata. The status is indexed. One batch can contain many audit records, ordered by their leaf positions. Persisting batches is future work.                                                                                                                               |
+| `TrustIndex`          | `trust_indexes`          | Stores one current score per company. The unique `companyId` is a logical reference to M1, with no cross-module foreign key. An index can have many components.                                                                                                                                                                         |
+| `TrustIndexComponent` | `trust_index_components` | Stores each component's name, Decimal score and Decimal weight. Names are unique within a Trust Index. Components are deleted when their parent index is deleted.                                                                                                                                                                       |
+
+### Genesis seed
+
+The shared seed runs M5 after the existing M4 and M3 steps. The internal event type is
+`GENESIS`, the fixed `refId` is `planttrust-genesis`, and the immutable payload is
+`{ version: 1 }`. The seed hashes this envelope using the same canonical hashing rules
+as other audit events, excluding generated IDs and timestamps. Only the hash and event
+metadata are persisted.
+
+The seed inserts a `pending` row with null `txHash`, `ledgerIndex` and `anchoredAt`, using
+the unique hash to skip duplicate inserts. Reruns preserve the existing UUID, status and
+anchoring metadata. `GENESIS` is reserved for internal seeding and stays outside the public
+`AnchorType`.
 
 ## Change log
 
 - **2026-11-19:** Created from the Week 0 scaffold stubs.
 - **2026-11-23:** Documented M1–M4 event ownership and payloads, proposed M2 event replacements, deterministic hashing, unique IDs and pending/retry behavior. Implementation remains for Sprint 1.
+- **2026-11-29:** Documented Sprint 1 audit verification and regulator dashboard responses, canonical hashing and audit persistence.
+- **2026-11-30:** Documented the M5 database tables, internal genesis seeding and future Trust Index numeric serialization.
+- **2026-12-06:** Specified fixed-scale decimal strings and ascending document hash order for `PROJECT_REGISTERED`.

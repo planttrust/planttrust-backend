@@ -22,10 +22,26 @@ Copy-Item .env.example .env   # your local settings (never committed)
 docker compose up -d          # starts PostgreSQL on localhost:5433
 npm install
 npm run db:migrate            # applies the database migrations
+npm run db:seed               # demo accounts (password PlantTrust-demo-2026)
 npm run dev                   # API on http://localhost:4000
 ```
 
 Check it works: open <http://localhost:4000/api/health>.
+
+Demo logins: `investor@planttrust.test`, `company@planttrust.test`, `admin@planttrust.test`,
+`regulator@planttrust.test`. Login also needs the workspace `role` (for example `"role": "company"`).
+
+### Test database (once)
+
+`npm test` uses a separate database, `planttrust_test`, so tests never change your own data. Create its
+tables once, and again whenever new migrations arrive:
+
+```powershell
+$env:DATABASE_URL = "postgresql://planttrust:planttrust@localhost:5433/planttrust_test"; npx prisma migrate deploy
+```
+
+Close that terminal afterwards, so the changed `DATABASE_URL` isn't used by other commands. If it says
+the database doesn't exist, run `docker compose exec db createdb -U planttrust planttrust_test` first.
 
 ## npm scripts
 
@@ -80,6 +96,10 @@ To log in, put your local test account in the environment's **current value** fo
 `demoPassword` (it stays on your computer), then send **M1 Users → Login**. Postman keeps the session
 cookie and sends it with later requests.
 
+To test everything at once, right-click the collection → **Run collection** (after `npm run db:seed`). It
+logs in, runs every module, logs in as the regulator for the M5 dashboard, and logs out last. Note that
+it creates a new investor, company and project each time.
+
 **When you add or change a route:** add or update its request in your module's folder, export the
 collection (right-click → Export, Collection v2.1) over `postman/PlantTrust.postman_collection.json`, and
 commit it in the same PR as the route.
@@ -96,6 +116,12 @@ commit it in the same PR as the route.
 
 - **Database port 5433:** the Docker database is exposed on `localhost:5433`, not the usual 5432, so it
   doesn't clash with a PostgreSQL already installed on your computer.
-- **Known advisory:** `npm audit` reports `deepmerge-ts` (GHSA-ggr8-5vv4-36mx) through Prisma 6's
-  command-line tool. It only processes our own `prisma.config.ts`, never request data, so the risk is low.
-  The fix needs Prisma 7, which we'll revisit after the project.
+- **Rate limits:** each IP gets at most 10 logins per 15 min, 5 sign-ups per hour, 20 chat messages
+  per minute and 300 `/api` requests per 15 min, then `429 TOO_MANY_REQUESTS`
+  (`src/shared/rateLimit.ts`). Set `RATE_LIMIT_ENABLED=false` in your `.env` if you're sending lots of
+  requests by hand. When hosted behind a proxy, set `TRUST_PROXY=1` so the real visitor IP is used.
+- **Known advisories:** `npm audit` reports `deepmerge-ts` (GHSA-ggr8-5vv4-36mx) and `effect`
+  (GHSA-7589-6fvf-x4pw) through Prisma 6's command-line tool (`@prisma/config`). They only process our own
+  `prisma.config.ts` when we run `prisma` commands; the running server's Prisma client never loads them,
+  and no request data reaches them, so the risk is low. The fix needs Prisma 7, which we'll revisit after
+  Sprint 1.

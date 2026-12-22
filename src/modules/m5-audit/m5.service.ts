@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { prisma } from '../../shared/prisma';
+import { hashEvent } from './m5.hashing';
 
 export type AnchorType =
   | 'PROJECT_REGISTERED'
@@ -33,12 +34,57 @@ export interface TrustIndex {
   updatedAt: string;
 }
 
+interface DashboardSummary {
+  anchoredEvents: number;
+  pendingAnchors: number;
+  companies: TrustIndex[];
+}
+
+export async function getAuditVerification(hash: string) {
+  const record = await prisma.auditTrail.findUnique({
+    where: { hash },
+    select: { hash: true, status: true, txHash: true, ledgerIndex: true, anchoredAt: true },
+  });
+  if (!record) return null;
+
+  return {
+    hash: record.hash,
+    status: record.status,
+    txHash: record.txHash,
+    ledgerIndex: record.ledgerIndex?.toString() ?? null,
+    anchoredAt: record.anchoredAt?.toISOString() ?? null,
+  };
+}
+
+export async function getAuditDashboard(): Promise<DashboardSummary> {
+  const counts = await prisma.auditTrail.groupBy({
+    by: ['status'],
+    _count: { _all: true },
+  });
+
+  return {
+    anchoredEvents: counts.find(({ status }) => status === 'anchored')?._count._all ?? 0,
+    pendingAnchors: counts.find(({ status }) => status === 'pending')?._count._all ?? 0,
+    companies: [],
+  };
+}
+
 export const auditService = {
   /** Records an event's SHA-256 hash for on-chain anchoring. Every module calls this. */
   async anchor(type: AnchorType, refId: string, data: unknown): Promise<AnchorReceipt> {
-    const hash = createHash('sha256').update(JSON.stringify({ type, refId, data })).digest('hex');
-    // STUB (Sprint 1): not stored or sent to XRPL yet.
-    return { anchorId: `stub-${hash.slice(0, 12)}`, hash, status: 'pending', txHash: null };
+    const hash = hashEvent(type, refId, data);
+
+    // The unique hash lets concurrent callers insert at most one row.
+    await prisma.auditTrail.createMany({
+      data: { type, refId, hash },
+      skipDuplicates: true,
+    });
+    const row = await prisma.auditTrail.findUniqueOrThrow({
+      where: { hash },
+      select: { id: true, hash: true, status: true, txHash: true },
+    });
+
+    return { anchorId: row.id, hash: row.hash, status: row.status, txHash: row.txHash };
   },
 
   /** Mints the investor's NFT for a funded investment (Sprint 4). */

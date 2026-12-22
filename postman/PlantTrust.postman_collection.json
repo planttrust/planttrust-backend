@@ -47,6 +47,76 @@
           ]
         },
         {
+          "name": "Register investor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"investor\",\n  \"name\": \"Postman Investor\",\n  \"email\": \"{{$randomEmail}}\",\n  \"password\": \"postman-pass-1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/register",
+            "description": "Creates an investor account with a random email and logs it in (201 + cookie). Click Send again for another new account."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 201', () => pm.response.to.have.status(201));",
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register company",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"company\",\n  \"name\": \"Postman Company Rep\",\n  \"email\": \"{{$randomEmail}}\",\n  \"password\": \"postman-pass-1\",\n  \"company\": {\n    \"companyName\": \"Postman Estates (Pvt) Ltd\",\n    \"registrationNumber\": \"PV-{{$randomInt}}{{$randomInt}}\",\n    \"contactEmail\": \"{{$randomEmail}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/register",
+            "description": "Creates a company account with its company details (201 + cookie). The email and registration number are random, so it can be sent again."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 201', () => pm.response.to.have.status(201));",
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Login",
           "request": {
             "method": "POST",
@@ -58,7 +128,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"{{demoRole}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -66,7 +136,7 @@
               }
             },
             "url": "{{baseUrl}}/api/users/login",
-            "description": "Logs in with demoEmail / demoPassword from the environment. The backend sets the httpOnly plantrust_session cookie; Postman keeps it and sends it with later requests. Returns 404 until M1 builds it in Sprint 1 (see contracts/m1-users.md)."
+            "description": "Logs in with demoEmail / demoPassword / demoRole from the environment (a seed account: run npm run db:seed first). The backend sets the httpOnly planttrust_session cookie; Postman keeps it and sends it with later requests."
           },
           "event": [
             {
@@ -75,7 +145,41 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));",
-                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('plantrust_session')).to.be.true);"
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login: wrong workspace",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"company@planttrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"investor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/login",
+            "description": "The demo company account with the Investor workspace: the password is right but the role is not, so 403 \"This account is not an investor account\"."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 403', () => pm.response.to.have.status(403));"
                 ]
               }
             }
@@ -86,7 +190,7 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/users/me",
-            "description": "The logged-in user { id, role, name }, or 401 when not logged in. Returns 404 until M1 builds it in Sprint 1 (see contracts/m1-users.md)."
+            "description": "The logged-in user { id, role, name }, or 401 when not logged in."
           },
           "event": [
             {
@@ -95,25 +199,6 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Logout",
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/api/users/logout",
-            "description": "Clears the session cookie. Expects 204. Returns 404 until M1 builds it in Sprint 1 (see contracts/m1-users.md)."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
                 ]
               }
             }
@@ -142,6 +227,50 @@
               }
             }
           ]
+        },
+        {
+          "name": "List marketplace projects",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/marketplace/listings",
+            "description": "Get all publicly available marketplace projects."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response is an array', () => pm.expect(pm.response.json()).to.be.an('array'));",
+                  "const projects = pm.response.json();",
+                  "if (projects.length > 0) pm.collectionVariables.set('marketplaceProjectId', projects[0].projectId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get marketplace project details",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/marketplace/listings/{{marketplaceProjectId}}",
+            "description": "Get details of a marketplace project saved from the listing request."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const project = pm.response.json();",
+                  "pm.test('project ID matches', () => pm.expect(project.projectId).to.eql(pm.collectionVariables.get('marketplaceProjectId')));",
+                  "pm.test('includes fundingGoal and crop', () => { pm.expect(project).to.have.property('fundingGoal'); pm.expect(project).to.have.property('crop'); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -162,6 +291,188 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/list",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/list\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "MCP server (JSON-RPC 2.0). Lists the tools the assistant can use. Log in first (M1 Users → Login); Postman keeps the session cookie. See contracts/m3-mcp-ai.md."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('lists list_open_projects', () => pm.expect(body.result.tools.map((t) => t.name)).to.include('list_open_projects'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call list_open_projects",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 2,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_open_projects\",\n    \"arguments\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the list_open_projects tool: open projects from M2's listingService.list(), as text and as structuredContent.projects. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('returns the projects as data', () => pm.expect(body.result.structuredContent.projects).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC unknown method (error)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 3,\n  \"method\": \"tools/delete\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Shows a JSON-RPC error: still HTTP 200, with error.code -32601 (method not found). Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error -32601', () => pm.expect(pm.response.json().error.code).to.eql(-32601));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat: which projects are open?",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Which projects are open?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/chat",
+            "description": "The chatbot screen's endpoint. Starts a new conversation and answers with list_open_projects. Saves the new conversationId for \"Chat: continue conversation\". Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses list_open_projects', () => pm.expect(body.toolUsed).to.eql('list_open_projects'));",
+                  "pm.collectionVariables.set('conversationId', body.conversationId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat: continue conversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"hello\",\n  \"conversationId\": \"{{conversationId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/chat",
+            "description": "Adds to the conversation from \"Chat: which projects are open?\" (send that first). A question with no matching tool gets a help reply with toolUsed null. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('same conversation', () => pm.expect(body.conversationId).to.eql(pm.collectionVariables.get('conversationId')));",
+                  "pm.test('no tool used', () => pm.expect(body.toolUsed).to.eql(null));"
                 ]
               }
             }
@@ -190,6 +501,98 @@
               }
             }
           ]
+        },
+        {
+          "name": "Register project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Hantana tea restoration\",\n  \"description\": \"Replanting a hill-country tea estate.\",\n  \"cropType\": \"Tea\",\n  \"location\": \"Hantana\",\n  \"district\": \"Kandy\",\n  \"boundary\": [\n    {\n      \"lat\": 7.29,\n      \"lng\": 80.63\n    },\n    {\n      \"lat\": 7.29,\n      \"lng\": 80.64\n    },\n    {\n      \"lat\": 7.3,\n      \"lng\": 80.64\n    },\n    {\n      \"lat\": 7.3,\n      \"lng\": 80.63\n    },\n    {\n      \"lat\": 7.29,\n      \"lng\": 80.63\n    }\n  ],\n  \"documents\": [\n    {\n      \"documentType\": \"LAND_DEED\",\n      \"name\": \"Land deed\",\n      \"url\": \"https://example.com/deed.pdf\",\n      \"fileHash\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n    }\n  ],\n  \"fundingGoal\": 12000000,\n  \"expectedReturnPct\": 12.5,\n  \"durationMonths\": 36,\n  \"milestones\": [\n    {\n      \"title\": \"Land clearing\",\n      \"targetDate\": \"2027-03-31\"\n    }\n  ],\n  \"risks\": \"Monsoon delays\",\n  \"status\": \"open\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/geofencing/projects",
+            "description": "Company only: log in as the demo company first (M1 Users → Login). Saves the project and its land boundary (a closed ring of { lat, lng }), anchors PROJECT_REGISTERED with M5 and returns 201 with the project. Saves the new id as projectId for \"Check point\". See contracts/m4-geofencing.md."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns the project with its area', () => pm.expect(body.areaHectares).to.be.above(0));",
+                  "pm.collectionVariables.set('projectId', body.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My projects",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/geofencing/projects/mine",
+            "description": "Company only. The logged-in company's projects with their boundaries, newest first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('returns a list', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check point",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"lat\": 7.295,\n  \"lng\": 80.635\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/geofencing/check",
+            "description": "Any logged-in user. Is the point inside the project land? Send \"Register project\" first so projectId is set. Expects { projectId, inside: true } for the sample point."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('point is inside', () => pm.expect(pm.response.json().inside).to.equal(true));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -214,8 +617,125 @@
               }
             }
           ]
+        },
+        {
+          "name": "Verify audit hash",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/audit/verify/{{auditHash}}",
+            "description": "Public. auditHash defaults to the seeded genesis anchor; set it to any other stored hash to check that one."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns the requested hash and stored status', () => {",
+                  "  pm.expect(body.hash).to.equal(pm.variables.get('auditHash'));",
+                  "  pm.expect(body.status).to.be.oneOf(['pending', 'anchored']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login as regulator",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"regulator@planttrust.test\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"regulator\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/login",
+            "description": "Logs in as the seeded demo regulator so the next request (Regulator dashboard) is allowed. Uses demoPassword from the environment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Regulator dashboard",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/audit/dashboard",
+            "description": "Regulator only. Runs right after Login as regulator."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns both audit counts and an empty Sprint 1 companies array', () => {",
+                  "  pm.expect(body.anchoredEvents).to.be.a('number');",
+                  "  pm.expect(body.pendingAnchors).to.be.a('number');",
+                  "  pm.expect(body.companies).to.deep.equal([]);",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
+    },
+    {
+      "name": "Logout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/users/logout",
+        "description": "Run last: clears the session cookie. Kept at the end so Run collection stays logged in for every module."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responds 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "projectId",
+      "value": ""
+    },
+    {
+      "key": "auditHash",
+      "value": "5e3e93f82723ce798af13bd437ddaddd2558888dcaf80d4d8336cddeb096fd68"
+    },
+    {
+      "key": "conversationId",
+      "value": ""
     }
   ]
 }

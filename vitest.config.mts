@@ -9,6 +9,8 @@ export default defineConfig({
       JWT_SECRET: 'test-secret-not-used-anywhere-else',
       DATABASE_URL: 'postgresql://planttrust:planttrust@localhost:5433/planttrust_test',
       CORS_ORIGIN: 'http://localhost:3000',
+      // Tests send many requests quickly. rateLimit.test.ts turns limits on itself.
+      RATE_LIMIT_ENABLED: 'false',
     },
     restoreMocks: true,
   },
