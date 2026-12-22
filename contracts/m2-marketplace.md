@@ -52,7 +52,7 @@ Returns public plantation projects available in the marketplace.
 - Exclude draft and completed projects.
 - Return only the approved public fields.
 - Do not expose document file URLs.
-- Set `fundedAmount` to `0` until investing functionality is implemented in Sprint 2.
+- Set `fundedAmount` to the sum of the project's investments whose escrow state is `COMMITTED`, `LOCKED` or `RELEASED` (see fundedAmount below). It is `0` when there are none.
 - Set `status` from M4's status (see Listing status below).
 - Set `trustIndex` and `riskRank` to `null` and `certificateStatus` to `'none'` until M5 and M1 provide the data (see 4.2 and 4.4).
 
@@ -66,7 +66,7 @@ export interface Listing {
   district: string;
   crop: string;
   fundingGoal: number;
-  fundedAmount: number; // LKR; 0 until investing goes live in Sprint 2
+  fundedAmount: number; // LKR; sum of COMMITTED, LOCKED and RELEASED investments; 0 when none
   expectedReturn: number;
   duration: number;
   photo: string | null;
@@ -80,11 +80,11 @@ export interface Listing {
 
 **fundedAmount (Sprint 2):**
 
-`fundedAmount` is the sum of `Investment.amount` for the project where the escrow state is `COMMITTED`, `LOCKED` or `RELEASED`. `PENDING` and `CANCELLED` investments are not counted.
+`fundedAmount` is the actual sum of `Investment.amount` for the project where the escrow state is `COMMITTED`, `LOCKED` or `RELEASED`. `PENDING` and `CANCELLED` investments are excluded. The marketplace listing response returns this value in `fundedAmount`; its type (`number`) and position in the response are unchanged.
 
 **reservedAmount and available funding (Sprint 2):**
 
-`reservedAmount` is a separate, internal calculation used only to accept new investments. It is the sum of `Investment.amount` for the project where the escrow state is `PENDING`, `COMMITTED`, `LOCKED` or `RELEASED`. `CANCELLED` investments are not counted, so cancelling releases the reserved capacity.
+`reservedAmount` is a separate, internal calculation used only to accept new investments. It is the sum of `Investment.amount` for the project where the escrow state is `PENDING`, `COMMITTED`, `LOCKED` or `RELEASED`. `CANCELLED` does not reserve funding capacity, so cancelling releases the reserved capacity.
 
 `available funding = fundingGoal - reservedAmount`
 
@@ -113,7 +113,7 @@ status = m4.status === 'funded' || fundedAmount >= fundingGoal ? 'funded' : 'ope
 
 - M2 never lowers a status that M4 reports as `'funded'`, and never changes M4's project status.
 - In Sprint 1 `fundedAmount` is `0`, so the status is exactly M4's status (`'open'` or `'funded'`).
-- From Sprint 2, a project also shows `'funded'` when the confirmed investments reach the funding goal.
+- From Sprint 2, a project also shows `'funded'` when `fundedAmount` (`COMMITTED`, `LOCKED` and `RELEASED` investments) reaches the funding goal. `PENDING` investments reserve capacity but do not count towards this.
 
 **Filtering and ranking:**
 
@@ -457,16 +457,18 @@ Checks run in this order: login (401), role (403), request validation (400), the
 
 **POST /investments validation:**
 
-| Check                                                                        | Status |
-| ---------------------------------------------------------------------------- | ------ |
-| `projectId` missing or not a non-empty string                                | 400    |
-| `amount` missing, not a number (a string is rejected), `<= 0`, or above 1e15 | 400    |
-| `amount` has more than two decimal places                                    | 400    |
-| Investor not found, not role `investor`, or not verified (`getVerified()`)   | 403    |
-| Project not found                                                            | 404    |
-| M4 project status is not `open` (draft, funded, completed)                   | 409    |
-| Available funding (`fundingGoal - reservedAmount`) is `<= 0`                 | 409    |
-| `amount` is more than the available funding                                  | 409    |
+| Check                                                                                   | Status |
+| --------------------------------------------------------------------------------------- | ------ |
+| `projectId` missing or not a non-empty string                                           | 400    |
+| `amount` missing, not a number (a string is rejected), `<= 0`, or above 999999999999.99 | 400    |
+| `amount` has more than two decimal places                                               | 400    |
+| Investor not found, not role `investor`, or not verified (`getVerified()`)              | 403    |
+| Project not found                                                                       | 404    |
+| M4 project status is not `open` (draft, funded, completed)                              | 409    |
+| Available funding (`fundingGoal - reservedAmount`) is `<= 0`                            | 409    |
+| `amount` is more than the available funding                                             | 409    |
+
+The API maximum of `999999999999.99` comes from the largest allowed project funding goal (M4 `Project.fundingGoal` is `Decimal(14,2)`), not from the `Investment.amount` column. `Investment.amount` is `Decimal(18,2)` (section 5.1), so the database can store larger values than the API accepts. The API limit is lower on purpose: no single investment can be larger than the project it funds.
 
 The investor is read from the token only (`req.user.id`).
 
@@ -1064,3 +1066,4 @@ These items need agreement from other module owners. Until an owner confirms, th
 - 2026-12-17: Commit when the M4 project is not `open` returns 200 `COMMITTED` (also on retry). The automatic lock depends on the M4 project status, not on the derived listing status. Cancellation reasons are fixed server text. Recorded the missing M5 audit retry as an outstanding concern (6.4).
 - 2026-12-17: Documentation corrections. Section 8: replaced "Committing twice gets 409" with the real retry behaviour (`COMMITTED` retry is idempotent and may complete the lock; `LOCKED`, `RELEASED` and `CANCELLED` get 409). Section 3.4: authentication and roles are now described per route (admin may cancel and view any investment). Section 3.7: "project not open" is 409 on create only; commit with a non-open M4 project stays 200 `COMMITTED`. Section 9: agreement #10 (M5 deduplication) is now Agreed; #11 stays Pending. D1 stays pending with M4, does not block Sprint 2 create, commit and cancel, and must be resolved before Sprint 3 release (agreement #4, Sections 2.2 and 7).
 - 2026-12-17: Sprint 2 investment API. Section 3.4 now documents the actual response formats (create, commit, cancel, `mine`, detail with `transitions[]`) in 3.4.1, and the validation errors and per-route authorization in 3.4.2. No agreed decision was changed and the escrow state machine is unchanged.
+- 2026-12-22: Sprint 2 monetary rules. The maximum investment `amount` is now `999999999999.99` (was `1e15`), the largest value that fits `Decimal(14,2)`. Section 2.1 states that `fundedAmount` is the actual sum of `COMMITTED`, `LOCKED` and `RELEASED` investments (`PENDING` and `CANCELLED` excluded), and separates it from the reserved amount (`PENDING`, `COMMITTED`, `LOCKED`, `RELEASED`; `CANCELLED` reserves nothing). The response structure and field types are unchanged.

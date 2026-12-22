@@ -4,6 +4,7 @@ import { requireAuth, requireRole, type AuthUser } from '../../shared/auth';
 import { notFoundError, unauthorized } from '../../shared/errors';
 import { investmentEscrowService } from './m2.escrowService';
 import { investmentService } from './m2.investmentService';
+import { MAX_MONEY, moneyOf } from './m2.money';
 import { listingService } from './m2.service';
 
 // investorId is never read from the body: unknown keys are dropped and the id comes from the token.
@@ -12,8 +13,8 @@ const createInvestmentBody = z.object({
   amount: z
     .number()
     .positive()
-    .max(1e15)
-    .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, 'At most two decimal places'),
+    .max(MAX_MONEY)
+    .refine((n) => moneyOf(n).decimalPlaces() <= 2, 'At most two decimal places'),
 });
 
 const idParam = z.string().min(1);

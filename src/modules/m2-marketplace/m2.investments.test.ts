@@ -7,6 +7,7 @@ import { userService } from '../m1-users/m1.service';
 import { projectService, type ProjectSummary } from '../m4-geofencing/m4.service';
 import { auditService, trustIndexService } from '../m5-audit/m5.service';
 import { investmentEscrowService } from './m2.escrowService';
+import { investmentService } from './m2.investmentService';
 import { escrowService } from './m2.service';
 
 vi.mock('../../shared/prisma', () => ({
@@ -182,15 +183,48 @@ describe('POST /investments', () => {
     expect(tx.investment.create).not.toHaveBeenCalled();
   });
 
+  it('reports the remaining funding with exactly two decimal places', async () => {
+    tx.investment.aggregate.mockResolvedValue({ _sum: { amount: '900.00' } });
+    const res = await post({ projectId: 'project-1', amount: 100.01 });
+    expect(res.body.error.message).toBe('The amount is more than the remaining funding (100.00)');
+  });
+
+  it('accepts the exact remaining cents without float drift (0.1 + 0.2 = 0.3)', async () => {
+    vi.mocked(projectService.getById).mockResolvedValue({ ...project, fundingGoal: 0.3 });
+    tx.investment.aggregate.mockResolvedValue({ _sum: { amount: '0.10' } });
+    expect((await post({ projectId: 'project-1', amount: 0.2 })).status).toBe(201);
+    expect(tx.investment.create.mock.calls[0][0].data.amount).toBe('0.20');
+  });
+
+  it('rejects one cent above the remaining cents', async () => {
+    vi.mocked(projectService.getById).mockResolvedValue({ ...project, fundingGoal: 0.3 });
+    tx.investment.aggregate.mockResolvedValue({ _sum: { amount: '0.10' } });
+    const res = await post({ projectId: 'project-1', amount: 0.21 });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('(0.20)');
+  });
+
+  it('accepts the largest allowed amount 999999999999.99 and writes it exactly', async () => {
+    vi.mocked(projectService.getById).mockResolvedValue({
+      ...project,
+      fundingGoal: 999999999999.99,
+    });
+    expect((await post({ projectId: 'project-1', amount: 999999999999.99 })).status).toBe(201);
+    expect(tx.investment.create.mock.calls[0][0].data.amount).toBe('999999999999.99');
+  });
+
   it('returns 409 when the goal is already reached', async () => {
     tx.investment.aggregate.mockResolvedValue({ _sum: { amount: '1000.00' } });
     expect((await post({ projectId: 'project-1', amount: 1 })).status).toBe(409);
   });
 
-  it.each([0, -5, '100', null, 1e16, 10.123])('returns 400 for amount %s', async (amount) => {
-    expect((await post({ projectId: 'project-1', amount })).status).toBe(400);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
+  it.each([0, -5, '100', null, 1e16, 1000000000000, 10.123, 1.005, 1e-7, 0.001])(
+    'returns 400 for amount %s',
+    async (amount) => {
+      expect((await post({ projectId: 'project-1', amount })).status).toBe(400);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns 400 for a missing projectId', async () => {
     expect((await post({ amount: 10 })).status).toBe(400);
@@ -377,6 +411,7 @@ describe('existing behaviour is unchanged', () => {
       status: 'ok',
     });
     vi.spyOn(projectService, 'listOpen').mockResolvedValue([project]);
+    vi.spyOn(investmentService, 'fundedAmountsByProject').mockResolvedValue(new Map());
     const res = await request(createApp()).get('/api/marketplace/listings');
     expect(res.status).toBe(200);
     expect(res.body[0]).toMatchObject({ projectId: 'project-1', fundedAmount: 0 });

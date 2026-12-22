@@ -2,12 +2,12 @@
 // State changes (commit, cancel) live in m2.escrowService.ts. M1, M4 and M5 are used only through
 // their exported services. Audit calls happen after the transaction has committed.
 
-import type {
-  EscrowRecord,
-  EscrowState,
-  EscrowStateTransition,
-  Investment,
+import {
   Prisma,
+  type EscrowRecord,
+  type EscrowState,
+  type EscrowStateTransition,
+  type Investment,
 } from '@prisma/client';
 import type { AuthUser } from '../../shared/auth';
 import { conflict, forbidden, notFoundError } from '../../shared/errors';
@@ -15,6 +15,7 @@ import { prisma } from '../../shared/prisma';
 import { userService } from '../m1-users/m1.service';
 import { projectService } from '../m4-geofencing/m4.service';
 import { auditService, trustIndexService } from '../m5-audit/m5.service';
+import { moneyOf } from './m2.money';
 
 /** Escrow states that count toward the funding goal (contract 2.1). */
 export const FUNDED_STATES: EscrowState[] = ['COMMITTED', 'LOCKED', 'RELEASED'];
@@ -58,7 +59,7 @@ function toView(investment: InvestmentWithEscrow): InvestmentView {
     id: investment.id,
     investorId: investment.investorId,
     projectId: investment.projectId,
-    amount: Number(investment.amount),
+    amount: moneyOf(investment.amount).toNumber(), // JSON boundary: Decimal -> number
     trustIndexSnapshot: investment.trustIndexSnapshot,
     state: investment.escrowRecord.state,
     createdAt: investment.createdAt.toISOString(),
@@ -87,19 +88,27 @@ async function sumByState(
   client: Pick<Prisma.TransactionClient, 'investment'>,
   projectId: string,
   states: EscrowState[],
-): Promise<number> {
+): Promise<Prisma.Decimal> {
   const result = await client.investment.aggregate({
     where: { projectId, escrowRecord: { is: { state: { in: states } } } },
     _sum: { amount: true },
   });
-  return Number(result._sum.amount ?? 0);
+  return moneyOf(result._sum.amount ?? 0);
+}
+
+/** Funded amount (contract 2.1): COMMITTED, LOCKED and RELEASED. This is the public fundedAmount. */
+export function fundedAmountOf(
+  client: Pick<Prisma.TransactionClient, 'investment'>,
+  projectId: string,
+): Promise<Prisma.Decimal> {
+  return sumByState(client, projectId, FUNDED_STATES);
 }
 
 /** Reserved amount (contract 2.1): PENDING, COMMITTED, LOCKED and RELEASED. Not the public fundedAmount. */
 export function reservedAmountOf(
   client: Pick<Prisma.TransactionClient, 'investment'>,
   projectId: string,
-): Promise<number> {
+): Promise<Prisma.Decimal> {
   return sumByState(client, projectId, RESERVED_STATES);
 }
 
@@ -120,6 +129,7 @@ export const investmentService = {
    * Creates an Investment and its PENDING escrow in one transaction, then anchors INVESTMENT_CREATED.
    * `investorId` must come from the verified token (req.user.id), never from the request body.
    * The amount is already validated as a positive number with at most two decimals by the route.
+   * All capacity arithmetic uses Prisma.Decimal; numbers are only the JSON boundary.
    */
   async create(investorId: string, projectId: string, amount: number): Promise<InvestmentView> {
     const investor = await userService.getVerified(investorId);
@@ -134,21 +144,22 @@ export const investmentService = {
     const trustIndex = await trustIndexService.get(project.companyId);
     const trustIndexSnapshot = trustIndex.score;
 
+    const requested = moneyOf(amount);
     const created = await prisma.$transaction(async (tx) => {
       // Serialize per project, then check capacity and insert while holding the lock.
       await lockProjectFunding(tx, project.id);
       const reservedAmount = await reservedAmountOf(tx, project.id);
-      const available = project.fundingGoal - reservedAmount;
-      if (available <= 0) throw conflict('This project is already fully funded');
-      if (amount > available) {
-        throw conflict(`The amount is more than the remaining funding (${available})`);
+      const available = moneyOf(project.fundingGoal).minus(reservedAmount);
+      if (available.lte(0)) throw conflict('This project is already fully funded');
+      if (requested.gt(available)) {
+        throw conflict(`The amount is more than the remaining funding (${available.toFixed(2)})`);
       }
 
       const investment = await tx.investment.create({
         data: {
           investorId: investor.id,
           projectId: project.id,
-          amount: amount.toFixed(2),
+          amount: requested.toFixed(2),
           trustIndexSnapshot,
         },
       });
@@ -163,7 +174,7 @@ export const investmentService = {
       await auditService.anchor('INVESTMENT_CREATED', created.id, {
         investorId: created.investorId,
         projectId: created.projectId,
-        amount: Number(created.amount),
+        amount: moneyOf(created.amount).toNumber(), // contract 6.1: amount is a number
         trustIndexSnapshot: created.trustIndexSnapshot,
       });
     } catch (err) {
@@ -171,6 +182,22 @@ export const investmentService = {
     }
 
     return toView(created);
+  },
+
+  /** fundedAmount per project in one query (contract 2.1). Projects without funded escrows get 0. */
+  async fundedAmountsByProject(projectIds: string[]): Promise<Map<string, Prisma.Decimal>> {
+    const result = new Map<string, Prisma.Decimal>(projectIds.map((id) => [id, moneyOf(0)]));
+    if (projectIds.length === 0) return result;
+    const rows = await prisma.investment.groupBy({
+      by: ['projectId'],
+      where: {
+        projectId: { in: projectIds },
+        escrowRecord: { is: { state: { in: FUNDED_STATES } } },
+      },
+      _sum: { amount: true },
+    });
+    for (const row of rows) result.set(row.projectId, moneyOf(row._sum.amount ?? 0));
+    return result;
   },
 
   /** The investor's own investments, newest first. */
