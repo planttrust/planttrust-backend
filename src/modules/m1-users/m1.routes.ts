@@ -13,6 +13,7 @@ import { upload } from '../../shared/upload';
 import { getMe, loginAccount, registerAccount } from './m1.accounts';
 import { isCommonPassword } from './commonPasswords';
 import { getDocument, listDocuments, uploadDocument } from './m1.documents';
+import { requestPasswordReset, resetPassword } from './m1.passwords';
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const name = z.string().trim().min(2).max(100);
@@ -56,6 +57,10 @@ const registerBody = z.discriminatedUnion('role', [
 
 const roleField = z.object({ role: z.string() });
 
+const forgotBody = z.object({ email });
+// Same password rules as sign-up.
+const resetBody = z.object({ token: z.string().min(20).max(200), newPassword });
+
 const documentId = z.string().min(1).max(100);
 
 const documentBody = z.object({
@@ -96,6 +101,20 @@ m1Router.post('/login', async (req, res) => {
 
 m1Router.post('/logout', (_req, res) => {
   clearSessionCookie(res);
+  res.status(204).end();
+});
+
+/** Emails a reset link. Always 204, so it never shows whether an email has an account. */
+m1Router.post('/password/forgot', async (req, res) => {
+  const { email } = forgotBody.parse(req.body);
+  await requestPasswordReset(email);
+  res.status(204).end();
+});
+
+/** Sets a new password from the emailed link. Wrong, used or expired link → 400. */
+m1Router.post('/password/reset', async (req, res) => {
+  const { token, newPassword } = resetBody.parse(req.body);
+  await resetPassword(token, newPassword);
   res.status(204).end();
 });
 

@@ -6,7 +6,8 @@ import type { Role } from '../../shared/auth';
 import { conflict, forbidden, unauthorized } from '../../shared/errors';
 import { prisma } from '../../shared/prisma';
 
-const BCRYPT_ROUNDS = 10;
+// Shared with password reset (m1.passwords.ts), so every password is hashed the same way.
+export const BCRYPT_ROUNDS = 10;
 
 // Used when the email doesn't exist, so a wrong email takes as long as a wrong password.
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);

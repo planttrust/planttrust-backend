@@ -24,6 +24,7 @@ export function createApp(options: { rateLimit?: boolean } = {}) {
     app.use('/api', limits.api);
     app.use('/api/users/login', limits.login);
     app.use('/api/users/register', limits.register);
+    app.use('/api/users/password', limits.password);
     app.use('/api/mcp-ai/chat', limits.chat);
   }
 

@@ -58,16 +58,18 @@ The browser never sees the login token. M1's routes manage it as a cookie:
 
 Base path: `/api/users`
 
-| Method | Path             | Auth / role   | Request body                      | Response                          |
-| ------ | ---------------- | ------------- | --------------------------------- | --------------------------------- |
-| GET    | `/health`        | none          | –                                 | `{ module, status }`              |
-| POST   | `/register`      | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
-| POST   | `/login`         | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
-| POST   | `/logout`        | none          | –                                 | `204`                             |
-| GET    | `/me`            | `requireAuth` | –                                 | `MeResult`                        |
-| POST   | `/documents`     | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
-| GET    | `/documents`     | company       | –                                 | `DocumentView[]`                  |
-| GET    | `/documents/:id` | company       | –                                 | `DocumentDetail`                  |
+| Method | Path               | Auth / role   | Request body                      | Response                          |
+| ------ | ------------------ | ------------- | --------------------------------- | --------------------------------- |
+| GET    | `/health`          | none          | –                                 | `{ module, status }`              |
+| POST   | `/register`        | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
+| POST   | `/login`           | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
+| POST   | `/logout`          | none          | –                                 | `204`                             |
+| POST   | `/password/forgot` | none          | `{ email }`                       | `204`                             |
+| POST   | `/password/reset`  | none          | `{ token, newPassword }`          | `204`                             |
+| GET    | `/me`              | `requireAuth` | –                                 | `MeResult`                        |
+| POST   | `/documents`       | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
+| GET    | `/documents`       | company       | –                                 | `DocumentView[]`                  |
+| GET    | `/documents/:id`   | company       | –                                 | `DocumentDetail`                  |
 
 ```ts
 interface RegisterInput {
@@ -185,6 +187,29 @@ Another company's document, or an unknown id, gives `404`.
 
 Files are stored under `UPLOAD_DIR` (default `uploads/`) with random names; the path is never returned.
 
+### Forgot / reset password (Sprint 2)
+
+**`POST /password/forgot`** `{ email }`
+
+- Always `204`, whether or not the email has an account, so it never shows who has one.
+- If an active account has this email, it gets an email with a link to
+  `<FRONTEND_URL>/reset-password?token=<token>`. The link works once and expires after 30 minutes.
+  Asking again cancels the earlier link. Suspended accounts get no email.
+- `400 VALIDATION_ERROR`: not an email. `429`: more than 5 requests to `/password/*` from one IP in 15 minutes.
+
+**`POST /password/reset`** `{ token, newPassword }`
+
+- `token` comes from the link. `newPassword` has the same rules as sign-up.
+- `204`: the password is changed and all the account's links stop working. The user then logs in;
+  no cookie is set here.
+- `400 BAD_REQUEST` `"This reset link is invalid or has expired. Ask for a new one."`: wrong, used or expired link.
+- `400 VALIDATION_ERROR`: the new password breaks a rule (the link still works).
+- Known gap: a device that was already logged in stays logged in until its cookie expires (up to 8h).
+  Fixed in Sprint 3 together with ending suspended users' sessions.
+
+Emails are sent with `src/shared/email.ts`. Without `SMTP_URL` (local development) they are only printed
+in the backend terminal, so the reset link can be copied from there.
+
 ### Errors
 
 All errors use the shared shape `{ error: { code, message, details? } }`.
@@ -209,6 +234,7 @@ Defined in `prisma/schema/m1-users.prisma`. Other modules never read them direct
 | `Company`         | `companies`         | one per company user: name, registration number (unique), contact email                            |
 | `Admin`           | `admins`            | one per admin user (review queue from Sprint 3)                                                    |
 | `CompanyDocument` | `company_documents` | uploaded documents: type, file hash, storage path, status, read text; one row per file per company |
+| `PasswordReset`   | `password_resets`   | reset links: SHA-256 of the token (never the token), expiry, when used                             |
 
 Enums: `UserRole` (`investor`, `company`, `admin`, `regulator`), `UserStatus` (`active`, `suspended`),
 `KycStatus` (`pending`, `changes_required`, `approved`, `rejected`), `CompanyDocumentType` (`BUSINESS_REGISTRATION`, `LAND_DEED`,
@@ -236,3 +262,5 @@ Planned tables: `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3)
   `company_documents` table, background reading (OCR) and `DOCUMENT_UPLOADED` anchoring.
 - 2026-12-22: `GET /me` returns `company` with `applicationStatus` for company accounts; new status
   `changes_required`.
+- 2026-12-22: `POST /password/forgot` and `POST /password/reset`, the `password_resets` table, the shared
+  email sender and its 5-per-15-minutes limit.

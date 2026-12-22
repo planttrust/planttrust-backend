@@ -301,6 +301,75 @@
               }
             }
           ]
+        },
+        {
+          "name": "Forgot password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/password/forgot",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Always 204. Locally (no SMTP_URL) the email with the reset link is printed in the backend terminal: copy the token from the link into the resetToken variable to try Reset password for real."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset password: invalid link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/password/reset",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"not-a-real-reset-token-000000\",\n  \"newPassword\": \"new-pass-2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "A made-up token gives 400. To reset for real, put the token from the emailed link here; that changes the demo account's password."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 400', () => pm.response.to.have.status(400));",
+                  "pm.test('says the link is invalid', () => pm.expect(pm.response.json().error.message).to.include('invalid or has expired'));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

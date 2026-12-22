@@ -14,6 +14,11 @@ const envSchema = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   // Folder for uploaded files (src/shared/storage.ts), relative to where the server starts.
   UPLOAD_DIR: z.string().min(1).default('uploads'),
+  // The frontend's address; email links point here (e.g. the reset-password page).
+  FRONTEND_URL: z.url().default('http://localhost:3000'),
+  // How to send email, e.g. smtp://user:pass@smtp.example.com:587. Empty = emails are only logged (dev).
+  SMTP_URL: z.string().optional(),
+  EMAIL_FROM: z.string().default('PlantTrust <no-reply@planttrust.test>'),
 });
 
 const parsed = envSchema.safeParse(process.env);
