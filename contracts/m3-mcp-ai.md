@@ -1,10 +1,12 @@
 # Contract: m3-mcp-ai
 
-**Owner:** Imesha · **Last updated:** 2026-11-30
+**Owner:** Imesha · **Last updated:** 2026-12-16
 
 M3 runs the PlantTrust assistant. It is an MCP server inside the backend: its tools call other
 modules' service functions, never their tables. In Sprint 1 the assistant answers "which projects
-are open?". Scam detection (risk checks, scam reports, contract clauses) is built in Sprint 3.
+are open?". In Sprint 2 it also answers questions about one project: its details, its funding and
+its company's Trust Index. Scam detection (risk checks, scam reports, contract clauses) is built in
+Sprint 3.
 
 ## Exported functions (for other modules)
 
@@ -42,8 +44,7 @@ Base path: `/api/mcp-ai`
 | POST   | `/rpc`    | `requireAuth` (any role) | JSON-RPC 2.0  | JSON-RPC 2.0 (see below) |
 | POST   | `/chat`   | `requireAuth` (any role) | `ChatRequest` | `200` `ChatResponse`     |
 
-Planned: `GET /chat/conversations` (Sprint 2), `POST /scam/check` and `POST /scam/reports`
-(Sprint 3).
+Planned: `POST /scam/check` and `POST /scam/reports` (Sprint 3), `GET /chat/conversations` (Sprint 5).
 
 ### `POST /rpc`: the MCP server (JSON-RPC 2.0)
 
@@ -64,7 +65,7 @@ interface RpcRequest {
 }
 ```
 
-**`tools/list`**: no params. Returns the tools the assistant can use.
+**`tools/list`**: no params. Returns the tools the assistant can use (shortened to one here).
 
 ```json
 {
@@ -122,8 +123,90 @@ interface ToolResult {
 
 - **If M2 fails:** the result has `isError: true` and a short apology in `text`.
 
-Planned tools: `get_project_details` (Sprint 2), `get_trust_index` (Sprint 3, calls M5
-`trustIndexService.get()`), `check_project_risk` (Sprint 3).
+### MCP tools (Sprint 2)
+
+**Status:** agreed here first, built in the next Sprint 2 PRs.
+
+All three are read-only and take the same arguments. Anything else (a missing or non-uuid
+`projectId`, extra fields) is `-32602`.
+
+```ts
+interface ProjectToolArgs {
+  projectId: string; // uuid
+}
+```
+
+**Who may see a project.** M4's `projectService.getById()` returns projects in any status, so every
+tool checks this first, with the logged-in user from the token (never from the arguments):
+
+| Project status       | Who gets an answer                                                   |
+| -------------------- | -------------------------------------------------------------------- |
+| `open`, `funded`     | every logged-in user (these are public in the marketplace)           |
+| `draft`, `completed` | the company that owns it (`companyId` = user id), admins, regulators |
+
+A project the user may not see gets exactly the same answer as one that doesn't exist:
+`"I could not find that project."`, with the tool's field set to `null` and no `isError`.
+
+#### `get_project`
+
+- **Calls:** M4 `projectService.getById()`.
+- **`structuredContent`:** `{ project: ProjectSummary | null }`, exactly as M4 returns it
+  (`contracts/m4-geofencing.md`).
+- **`text`:** for example:
+
+  ```text
+  Kandy Tea Plantation:
+  - Location: Kandy, Kandy district
+  - Crop: Tea
+  - Funding goal: LKR 5,000,000
+  - Expected return: 11%
+  - Duration: 36 months
+  - Status: open
+  ```
+
+#### `get_escrow_status`
+
+- **Calls:** M4 `projectService.getById()` (who may see it), then M2 `listingService.getById()`.
+- **`structuredContent`:** `{ escrow: ProjectEscrowStatus | null }`
+
+  ```ts
+  interface ProjectEscrowStatus {
+    projectId: string;
+    title: string;
+    status: 'open' | 'funded';
+    fundingGoal: number; // LKR
+    fundedAmount: number; // LKR, M2's total of COMMITTED, LOCKED and RELEASED investments
+    remainingAmount: number; // fundingGoal - fundedAmount, never below 0
+    progressPct: number; // 0-100, whole number, rounded down
+  }
+  ```
+
+- **Project totals only.** It never returns investors, single investments or their escrow states.
+- `fundedAmount` is `0` until M2's investing is merged (M2 Sprint 2). M3 needs no change then.
+- A `draft` or `completed` project has no marketplace listing: `escrow` is `null` and the text says
+  there is no funding information for it.
+
+#### `get_trust_index`
+
+- **Calls:** M4 `projectService.getById()` (who may see it, and the `companyId`), then M5
+  `trustIndexService.get(companyId)`.
+- **`structuredContent`:** `{ trustIndex: ProjectTrustIndex | null }`
+
+  ```ts
+  interface ProjectTrustIndex {
+    projectId: string;
+    companyId: string;
+    calculated: boolean; // false while M5 has no real score
+    score: number | null; // 0-100, null when not calculated
+    updatedAt: string | null; // ISO date-time, null when not calculated
+  }
+  ```
+
+- **Until Sprint 3, M5 returns a placeholder score of 50 for every company**, with empty
+  `components`. M3 never shows that as a real score: empty `components` means
+  `calculated: false`, and the text says the Trust Index has not been calculated yet.
+
+Planned tools: `check_project_risk` (Sprint 3).
 
 ### `POST /chat`: the chatbot screen
 
@@ -136,7 +219,7 @@ interface ChatRequest {
 interface ChatResponse {
   conversationId: string;
   reply: string; // the assistant's answer, plain text
-  toolUsed: string | null; // e.g. "list_open_projects", or null if no tool was used
+  toolUsed: string | null; // the tool that answered, e.g. "get_project", or null if none was used
   data: unknown | null; // the tool's structuredContent, so the screen can show cards
 }
 ```
@@ -150,10 +233,32 @@ What happens:
 3. **Sprint 1:** the question is matched by whole words ("open", "project(s)", "invest…",
    "available", "listing(s)") to `list_open_projects`, which runs through the same code as
    `tools/call`. Anything else gets a short help reply, with `toolUsed: null` and `data: null`.
-   An AI model chooses the tool from Sprint 2.
+   **Sprint 2:** see "Choosing the tool" below. An AI model is added in Sprint 4.
 4. If the tool fails (e.g. M2 is down), the reply is a short apology with `data: null`, still `200`.
 5. The user message and the reply are saved in `ChatbotConversation` as
-   `{ role, text, toolUsed?, at }`.
+   `{ role, text, toolUsed?, projectId?, at }`. `projectId` (Sprint 2) is the project the reply was
+   about, so a follow-up question can use it.
+
+**Choosing the tool (Sprint 2).** Fixed rules, so every reply is the text of a tool result and
+nothing is made up. The first matching row wins:
+
+| The question                                                                                                   | Tool                 |
+| -------------------------------------------------------------------------------------------------------------- | -------------------- |
+| is about several projects ("projects", "listings") and names none, e.g. "which projects are open for funding?" | `list_open_projects` |
+| mentions trust ("trust index", "trust score", "trustworthy")                                                   | `get_trust_index`    |
+| mentions funding ("escrow", "funded", "funding", "raised")                                                     | `get_escrow_status`  |
+| names a project, or refers back to one ("tell me about it")                                                    | `get_project`        |
+| uses another Sprint 1 word ("open", "invest…", "available")                                                    | `list_open_projects` |
+| anything else                                                                                                  | none (help reply)    |
+
+**Which project.** `get_trust_index`, `get_escrow_status` and `get_project` need one project:
+
+1. The words of the question are compared with the title and location of M2's listings
+   (`listingService.list()`, so only open and funded projects). Common words such as "project",
+   "estate" or "land" don't count.
+2. If no project is named, the last project of this conversation is used.
+3. If there is none, or two projects match equally well, the reply asks which project is meant and
+   lists the names, with `toolUsed: null` and `data: null`.
 
 ### Errors
 
@@ -165,20 +270,20 @@ All non-RPC errors use the shared shape `{ error: { code, message, details? } }`
 Defined in `prisma/schema/m3-mcp-ai.prisma`. Other modules never read them directly.
 `projectId` and `userId` are plain strings with an index (no relation to M1 or M4).
 
-| Model                 | Table                   | Main columns                                                                                                    | Used from |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------- | --------- |
-| `ScamTypology`        | `scam_typologies`       | `code` (unique), `name`, `description`, `indicators` (text[]), `severity`, `source` (e.g. CBSL notice)          | Sprint 1  |
-| `ScamReport`          | `scam_reports`          | `projectId`, `reporterId`, `typologyId?`, `description`, `status`                                               | Sprint 3  |
-| `ContractClause`      | `contract_clauses`      | `projectId`, `clauseText`, `typologyId?`, `riskLevel`, `explanation`                                            | Sprint 3  |
-| `RiskFlag`            | `risk_flags`            | `projectId`, `level`, `reasons` (text[]), `source`, `status`, `anchorId?`, `clearedBy?`, `clearedAt?`           | Sprint 3  |
-| `ChatbotConversation` | `chatbot_conversations` | `userId`, `messages` (JSON: `{ role: 'user' \| 'assistant', text, toolUsed?, at }[]`), `createdAt`, `updatedAt` | Sprint 1  |
+| Model                 | Table                   | Main columns                                                                                                                | Used from |
+| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `ScamTypology`        | `scam_typologies`       | `code` (unique), `name`, `description`, `indicators` (text[]), `severity`, `source` (e.g. CBSL notice)                      | Sprint 1  |
+| `ScamReport`          | `scam_reports`          | `projectId`, `reporterId`, `typologyId?`, `description`, `status`                                                           | Sprint 3  |
+| `ContractClause`      | `contract_clauses`      | `projectId`, `clauseText`, `typologyId?`, `riskLevel`, `explanation`                                                        | Sprint 3  |
+| `RiskFlag`            | `risk_flags`            | `projectId`, `level`, `reasons` (text[]), `source`, `status`, `anchorId?`, `clearedBy?`, `clearedAt?`                       | Sprint 3  |
+| `ChatbotConversation` | `chatbot_conversations` | `userId`, `messages` (JSON: `{ role: 'user' \| 'assistant', text, toolUsed?, projectId?, at }[]`), `createdAt`, `updatedAt` | Sprint 1  |
 
 Enums: `ScamRiskLevel` (`low`, `medium`, `high`), `ScamReportStatus` (`open`, `reviewing`,
 `confirmed`, `dismissed`), `ScamFlagSource` (`auto`, `user_report`, `admin`), `ScamFlagStatus`
 (`raised`, `cleared`).
 
 All five tables are created in the Sprint 1 migration (`m3_scam_tables`) so the later sprints only
-add logic. The seed adds the CBSL scam typologies (e.g. pyramid / Ponzi schemes, guaranteed
+add logic. Sprint 2 needs no migration (`projectId` is inside the `messages` JSON). The seed adds the CBSL scam typologies (e.g. pyramid / Ponzi schemes, guaranteed
 high returns, unlicensed deposit taking).
 
 ## Audit events (sent to M5)
@@ -204,19 +309,23 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
 
 ## Uses from other modules
 
-| Module | Function                   | Why                                           | Sprint |
-| ------ | -------------------------- | --------------------------------------------- | ------ |
-| M2     | `listingService.list()`    | `list_open_projects` tool                     | 1      |
-| M4     | `projectService.getById()` | check a project exists (reports, risk checks) | 3      |
-| M5     | `auditService.anchor()`    | `SCAM_FLAG`                                   | 3      |
-| M5     | `trustIndexService.get()`  | `get_trust_index` tool                        | 3      |
+| Module | Function                   | Why                                                  | Sprint |
+| ------ | -------------------------- | ---------------------------------------------------- | ------ |
+| M2     | `listingService.list()`    | `list_open_projects` tool, finding a project by name | 1, 2   |
+| M2     | `listingService.getById()` | `get_escrow_status` tool                             | 2      |
+| M4     | `projectService.getById()` | `get_project` tool, and who may see a project        | 2      |
+| M4     | `projectService.getById()` | check a project exists (reports, risk checks)        | 3      |
+| M5     | `auditService.anchor()`    | `SCAM_FLAG`                                          | 3      |
+| M5     | `trustIndexService.get()`  | `get_trust_index` tool (placeholder until Sprint 3)  | 2      |
 
 ## Open questions (team to confirm)
 
 1. **Login for `/chat`:** this contract requires login so conversations belong to a user. Should
    visitors who are not logged in be able to ask "which projects are open?" too?
-2. **M2 `listingService.list()`** is still a stub that returns `[]`. M3 builds and tests against
-   it, but the combined demo needs M2's real version.
+2. **M2 (Thilina):** `get_escrow_status` reads the totals from `listingService.getById()`. Is that
+   fine, or will M2 export its own function for a project's escrow status?
+3. **M5 (Mirath):** M3 treats empty `components` as "Trust Index not calculated yet". Will a real
+   score always have at least one component?
 
 ## Change log
 
@@ -229,3 +338,7 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
   returns M2's `Listing` objects unchanged.
 - 2026-11-30: `POST /chat` is real: keyword routing, conversations saved per user,
   `conversationId` must be a uuid, and a tool failure returns an apology instead of an error.
+- 2026-12-16: Sprint 2 contract: `get_project`, `get_escrow_status` and `get_trust_index` tools, who
+  may see a project, and how `/chat` chooses the tool and the project. `get_project_details` is now
+  called `get_project`. The AI model moves to Sprint 4 and `GET /chat/conversations` to Sprint 5, to
+  match ClickUp.
