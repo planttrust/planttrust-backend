@@ -13,6 +13,7 @@ import { escrowService } from './m2.service';
 vi.mock('../../shared/prisma', () => ({
   prisma: {
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     investment: { aggregate: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
   },
 }));
@@ -44,6 +45,7 @@ const investorUser = { id: 'inv-user', role: 'investor', name: 'N', verified: tr
 
 const tx = {
   $executeRaw: vi.fn(),
+  $queryRaw: vi.fn(),
   investment: { create: vi.fn(), aggregate: vi.fn() },
   escrowRecord: { create: vi.fn() },
 };
@@ -76,20 +78,27 @@ beforeEach(() => {
   vi.spyOn(trustIndexService, 'get').mockResolvedValue({
     companyId: 'company-1',
     score: 72,
-    components: {},
+    components: { verification: 72 },
     updatedAt: '2026-12-01T00:00:00.000Z',
   });
   vi.spyOn(auditService, 'anchor').mockResolvedValue({} as never);
   tx.$executeRaw.mockResolvedValue(1);
+  // Database time, and nothing for the expiry sweep to do.
+  tx.$queryRaw.mockResolvedValue([{ now: new Date('2026-12-01T10:00:00.000Z') }]);
+  vi.mocked(prisma.$queryRaw).mockResolvedValue([{ now: new Date('2026-12-01T10:00:00.000Z') }]);
+  vi.mocked(prisma.investment.findMany).mockResolvedValue([]);
   tx.investment.aggregate.mockResolvedValue({ _sum: { amount: null } });
-  tx.investment.create.mockResolvedValue({
-    id: 'i-1',
-    investorId: 'inv-user',
-    projectId: 'project-1',
-    amount: '100.00',
-    trustIndexSnapshot: 72,
-    createdAt: new Date('2026-12-01T10:00:00.000Z'),
-  });
+  // Echoes the saved snapshot, so the response and audit payload follow what was written.
+  tx.investment.create.mockImplementation(
+    async ({ data }: { data: { trustIndexSnapshot: number | null } }) => ({
+      id: 'i-1',
+      investorId: 'inv-user',
+      projectId: 'project-1',
+      amount: '100.00',
+      trustIndexSnapshot: data.trustIndexSnapshot,
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+    }),
+  );
   tx.escrowRecord.create.mockResolvedValue({ id: 'e-1', investmentId: 'i-1', state: 'PENDING' });
   transactionMock.mockImplementation(async (fn: unknown) =>
     (fn as (t: unknown) => Promise<unknown>)(tx),
@@ -109,6 +118,7 @@ describe('POST /investments', () => {
       trustIndexSnapshot: 72,
       state: 'PENDING',
       createdAt: '2026-12-01T10:00:00.000Z',
+      expiresAt: '2026-12-01T10:30:00.000Z',
     });
     expect(trustIndexService.get).toHaveBeenCalledWith('company-1');
     expect(tx.investment.create.mock.calls[0][0].data).toMatchObject({
@@ -120,6 +130,31 @@ describe('POST /investments', () => {
     expect(tx.escrowRecord.create.mock.calls[0][0].data).toEqual({
       investmentId: 'i-1',
       state: 'PENDING',
+    });
+  });
+
+  it.each<[string, number, Record<string, number>, number | null]>([
+    ['empty components with the placeholder 50', 50, {}, null],
+    ['a calculated score of 50', 50, { verification: 50 }, 50],
+    ['another calculated score', 83.5, { verification: 90, delivery: 77 }, 83.5],
+  ])('saves the right Trust Index snapshot for %s', async (_n, score, components, expected) => {
+    vi.mocked(trustIndexService.get).mockResolvedValue({
+      companyId: 'company-1',
+      score,
+      components,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+
+    const res = await post({ projectId: 'project-1', amount: 100 });
+
+    expect(res.status).toBe(201);
+    expect(tx.investment.create.mock.calls[0][0].data.trustIndexSnapshot).toBe(expected);
+    expect(res.body.trustIndexSnapshot).toBe(expected);
+    expect(auditService.anchor).toHaveBeenCalledWith('INVESTMENT_CREATED', 'i-1', {
+      investorId: 'inv-user',
+      projectId: 'project-1',
+      amount: 100,
+      trustIndexSnapshot: expected,
     });
   });
 
@@ -171,7 +206,13 @@ describe('POST /investments', () => {
     expect(tx.investment.aggregate.mock.calls[0][0]).toMatchObject({
       where: {
         projectId: 'project-1',
-        escrowRecord: { is: { state: { in: ['PENDING', 'COMMITTED', 'LOCKED', 'RELEASED'] } } },
+        OR: [
+          { escrowRecord: { is: { state: { in: ['COMMITTED', 'LOCKED', 'RELEASED'] } } } },
+          {
+            createdAt: { gt: new Date('2026-12-01T09:30:00.000Z') },
+            escrowRecord: { is: { state: 'PENDING' } },
+          },
+        ],
       },
     });
   });
@@ -308,19 +349,25 @@ describe('commit and cancel routes', () => {
     expect((await request(createApp()).post(url).set(bearer(regulatorToken))).status).toBe(403);
   });
 
-  it('commit by another investor reaches the service and gets 403; unknown id gets 404', async () => {
-    vi.mocked(prisma.investment.findUnique).mockResolvedValueOnce(row() as never);
-    const forbiddenRes = await request(createApp())
-      .post('/api/marketplace/investments/i-1/commit')
-      .set(bearer(otherToken));
-    expect(forbiddenRes.status).toBe(403);
+  it.each(['commit', 'cancel'])(
+    '%s on another investor’s investment answers exactly like an unknown id',
+    async (action) => {
+      const send = () =>
+        request(createApp())
+          .post(`/api/marketplace/investments/i-1/${action}`)
+          .set(bearer(otherToken));
 
-    vi.mocked(prisma.investment.findUnique).mockResolvedValueOnce(null);
-    const missing = await request(createApp())
-      .post('/api/marketplace/investments/nope/cancel')
-      .set(bearer(investorToken));
-    expect(missing.status).toBe(404);
-  });
+      vi.mocked(prisma.investment.findUnique).mockResolvedValueOnce(row() as never);
+      const foreign = await send();
+      vi.mocked(prisma.investment.findUnique).mockResolvedValueOnce(null);
+      const unknown = await send();
+
+      expect(foreign.status).toBe(404);
+      expect(unknown.status).toBe(404);
+      expect(foreign.body).toEqual(unknown.body);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('GET /investments/mine and /investments/:id', () => {
@@ -339,6 +386,7 @@ describe('GET /investments/mine and /investments/:id', () => {
         trustIndexSnapshot: 50,
         state: 'PENDING',
         createdAt: '2026-12-01T10:00:00.000Z',
+        expiresAt: '2026-12-01T10:30:00.000Z',
       },
     ]);
     expect(vi.mocked(prisma.investment.findMany).mock.calls[0][0]).toMatchObject({
@@ -376,6 +424,7 @@ describe('GET /investments/mine and /investments/:id', () => {
       const res = await request(createApp()).get('/api/marketplace/investments/i-1').set(bearer(t));
       expect(res.status).toBe(200);
       expect(res.body.state).toBe('COMMITTED');
+      expect(res.body.expiresAt).toBeNull();
       expect(res.body.transitions).toEqual([
         {
           id: 't-1',
@@ -392,15 +441,21 @@ describe('GET /investments/mine and /investments/:id', () => {
     }
   });
 
-  it('returns 403 to another investor, 403 to a regulator, 401 anonymous, 404 when missing', async () => {
+  it('answers another investor like an unknown id; 403 for other roles, 401 anonymous', async () => {
     vi.mocked(prisma.investment.findUnique).mockResolvedValue(row() as never);
     const url = '/api/marketplace/investments/i-1';
-    expect((await request(createApp()).get(url).set(bearer(otherToken))).status).toBe(403);
-    expect((await request(createApp()).get(url).set(bearer(regulatorToken))).status).toBe(403);
+    const foreign = await request(createApp()).get(url).set(bearer(otherToken));
+    for (const t of [companyToken, regulatorToken]) {
+      expect((await request(createApp()).get(url).set(bearer(t))).status).toBe(403);
+    }
     expect((await request(createApp()).get(url)).status).toBe(401);
 
     vi.mocked(prisma.investment.findUnique).mockResolvedValue(null);
-    expect((await request(createApp()).get(url).set(bearer(investorToken))).status).toBe(404);
+    const unknown = await request(createApp()).get(url).set(bearer(otherToken));
+
+    expect(foreign.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    expect(foreign.body).toEqual(unknown.body);
   });
 });
 

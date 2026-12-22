@@ -1,7 +1,7 @@
 # Contract: m2-marketplace
 
 **Owner:** Thilina
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-22
 **Module:** M2 – Investor Marketplace & Escrow
 
 ## 1. Module Responsibilities
@@ -84,14 +84,14 @@ export interface Listing {
 
 **reservedAmount and available funding (Sprint 2):**
 
-`reservedAmount` is a separate, internal calculation used only to accept new investments. It is the sum of `Investment.amount` for the project where the escrow state is `PENDING`, `COMMITTED`, `LOCKED` or `RELEASED`. `CANCELLED` does not reserve funding capacity, so cancelling releases the reserved capacity.
+`reservedAmount` is a separate, internal calculation used only to accept new investments. It is the sum of `Investment.amount` for the project where the escrow state is `COMMITTED`, `LOCKED` or `RELEASED`, plus `PENDING` reservations that have not expired (see 2.4). `CANCELLED` does not reserve funding capacity, so cancelling releases the reserved capacity. An expired `PENDING` reservation stops counting at once, even before it is moved to `CANCELLED`.
 
 `available funding = fundingGoal - reservedAmount`
 
-| Value            | Escrow states counted                        | Used for                                   |
-| ---------------- | -------------------------------------------- | ------------------------------------------ |
-| `fundedAmount`   | `COMMITTED`, `LOCKED`, `RELEASED`            | Public listing field, progress, `funded`   |
-| `reservedAmount` | `PENDING`, `COMMITTED`, `LOCKED`, `RELEASED` | Capacity check when creating an investment |
+| Value            | Escrow states counted                                  | Used for                                   |
+| ---------------- | ------------------------------------------------------ | ------------------------------------------ |
+| `fundedAmount`   | `COMMITTED`, `LOCKED`, `RELEASED`                      | Public listing field, progress, `funded`   |
+| `reservedAmount` | unexpired `PENDING`, `COMMITTED`, `LOCKED`, `RELEASED` | Capacity check when creating an investment |
 
 `reservedAmount` is not returned by the API and does not change the definition of `fundedAmount`. The check runs inside the same database transaction that creates the investment and its `PENDING` escrow, after a PostgreSQL transaction-level advisory lock keyed by `projectId` (`pg_advisory_xact_lock`) is taken. Requests for the same project are serialized; different projects do not block each other.
 
@@ -184,13 +184,13 @@ Sprint 1 stub. No actual money movement is implemented.
 export type EscrowState = 'PENDING' | 'COMMITTED' | 'LOCKED' | 'RELEASED' | 'CANCELLED';
 ```
 
-| From      | Allowed next states  | Who can trigger                                             |
-| --------- | -------------------- | ----------------------------------------------------------- |
-| PENDING   | COMMITTED, CANCELLED | commit: owner investor. cancel: owner investor, admin       |
-| COMMITTED | LOCKED, CANCELLED    | lock: automatic. cancel: owner investor, admin              |
-| LOCKED    | RELEASED, CANCELLED  | release: only `escrowService.release()`. cancel: admin only |
-| RELEASED  | none (final)         | –                                                           |
-| CANCELLED | none (final)         | –                                                           |
+| From      | Allowed next states  | Who can trigger                                                                 |
+| --------- | -------------------- | ------------------------------------------------------------------------------- |
+| PENDING   | COMMITTED, CANCELLED | commit: owner investor. cancel: owner investor, admin. Expiry: system (see 2.4) |
+| COMMITTED | LOCKED, CANCELLED    | lock: automatic. cancel: owner investor, admin                                  |
+| LOCKED    | RELEASED, CANCELLED  | release: only `escrowService.release()`. cancel: admin only                     |
+| RELEASED  | none (final)         | –                                                                               |
+| CANCELLED | none (final)         | –                                                                               |
 
 **Rules:**
 
@@ -200,11 +200,24 @@ export type EscrowState = 'PENDING' | 'COMMITTED' | 'LOCKED' | 'RELEASED' | 'CAN
 - **Retry of commit:** commit and the automatic lock are two transactions. If the lock fails, the escrow stays `COMMITTED`. Calling commit again only performs the lock; the commit transition is not written twice. Committing an escrow that is `LOCKED`, `RELEASED` or `CANCELLED` returns 409.
 - **Lock condition:** the automatic lock depends on the underlying M4 project status (`projectService.getById()`), which must be `open`. It does not depend on M2's derived listing status. A listing may show `funded` because `fundedAmount >= fundingGoal`, but that must not stop an escrow from becoming `LOCKED` while M4 still reports the project as `open` (the investment that fills the goal is itself `COMMITTED` and counted in `fundedAmount`).
 - **Commit result when nothing can be locked:** if the M4 project is not `open` (or cannot be found), commit returns 200 `{ state: 'COMMITTED' }` and writes no lock. The answer is the same for the same escrow state and project status, on the first call and on every repeat.
-- **Cancellation reasons:** the transition `reason` for a cancellation is fixed text generated by the server (`Cancelled by investor` or `Cancelled by admin`). The cancel route accepts no free-text reason, so user input never enters the hash chain or the audit payload (see 6.4, rule 7).
+- **Cancellation reasons:** the transition `reason` for a cancellation is fixed text generated by the server (`Cancelled by investor`, `Cancelled by admin`, or `Reservation expired` for a system expiry). The cancel route accepts no free-text reason, so user input never enters the hash chain or the audit payload (see 6.4, rule 7).
 - Who may trigger a change is checked in the service layer (`m2.escrowService.ts`) and again against the state inside the transaction, not in the state machine.
 - Audit events are sent only after the transaction commits. A failed audit call never undoes the state change.
 - Money is simulated. No real money moves.
 - Investments are rejected when `amount <= 0`, when the M4 project status is not `open`, or when the amount is more than the available funding (`fundingGoal - reservedAmount`, see 2.1). The capacity check runs inside the investment-creation transaction under the per-project advisory lock, so concurrent requests cannot together exceed the funding goal. This check uses `reservedAmount`; it does not use or change `fundedAmount`.
+
+### 2.4 Reservation expiry
+
+A `PENDING` investment reserves funding capacity for **30 minutes** from `createdAt`. It is expired from the exact moment `createdAt + 30 minutes` is reached. `COMMITTED`, `LOCKED` and `RELEASED` never expire.
+
+- **Capacity:** an expired reservation stops counting towards `reservedAmount` immediately, whether or not it has been cancelled.
+- **Clock:** PostgreSQL's `clock_timestamp()`, read after the project lock is taken, sets `createdAt` and decides expiry.
+- **Lazy cancellation:** there is no scheduler. An expired reservation is moved `PENDING -> CANCELLED` (actor `system`, reason `Reservation expired`) when it is committed or cancelled, or when a new investment is made in the same project. The last case is a best-effort sweep of at most 50 rows, oldest first; its failure never blocks the new investment. An untouched row can therefore stay `PENDING` after `expiresAt`.
+- **Commit after expiry:** the cancellation is saved first, then the answer is 409 `RESERVATION_EXPIRED`. Every later commit of that investment gets the same code.
+- **Cancel after expiry:** 200 `CANCELLED` for the owner investor or an admin, recorded as the system expiry. Repeating it also returns 200.
+- **Ownership and roles:** unchanged. Another investor gets the same 404 as for an unknown id.
+- **Locking:** every funding state change (create, commit, the automatic lock, cancel, expiry) takes the same per-project advisory lock before changing escrow state. `release()` (Sprint 3) must do the same.
+- **Audit:** an expiry sends one `ESCROW_STATE_CHANGED` event after the transaction commits.
 
 ---
 
@@ -303,7 +316,7 @@ The response has the same shape as one item of `GET /listings`.
 
 ### 3.4 Investor routes (Sprint 2)
 
-All routes require login (401 when not logged in). The role differs per route, as shown in the "Who" column: the investor-only routes need the role `investor`, and the cancel and detail routes also accept `admin`. The investor id always comes from the token, never from the request body. "Owner investor" means the investor who made the investment; another investor gets 403. (`POST /fund` is replaced by `POST /investments`.)
+All routes require login (401 when not logged in). The role differs per route, as shown in the "Who" column: the investor-only routes need the role `investor`, and the cancel and detail routes also accept `admin`. The investor id always comes from the token, never from the request body. "Owner investor" means the investor who made the investment; another investor gets 404, exactly as for an unknown id. (`POST /fund` is replaced by `POST /investments`.)
 
 | Method | Path                      | Who                   | Purpose                                                                                                  |
 | ------ | ------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -317,7 +330,7 @@ All routes require login (401 when not logged in). The role differs per route, a
 
 - Validate the project through M4's `projectService.getById()`.
 - Validate the investor through M1's `userService.getVerified()`.
-- Read the Trust Index through M5's `trustIndexService.get(companyId)` and store its `.score` as `trustIndexSnapshot`.
+- Read the Trust Index through M5's `trustIndexService.get(companyId)` and store its `.score` as `trustIndexSnapshot`. When `components` is empty, M5 has not calculated a score yet (the Sprint 2 stub returns score 50 with `{}`), so store `null`. With at least one component, store the score unchanged, including a real 50. The `INVESTMENT_CREATED` payload keeps the `trustIndexSnapshot` key, with the stored value (`number` or `null`).
 - Create the Investment and the PENDING EscrowRecord in one transaction.
 - After the transaction commits, send `INVESTMENT_CREATED` to M5. A failed audit call is logged and never undoes the investment.
 
@@ -336,8 +349,11 @@ interface InvestmentView {
   trustIndexSnapshot: number | null;
   state: EscrowState; // the state of the escrow record
   createdAt: string;
+  expiresAt: string | null; // end of the 30-minute reservation while PENDING, otherwise null (see 2.4)
 }
 ```
+
+While `state` is `PENDING`, an `expiresAt` in the past means the reservation has expired but is not yet cancelled (see 2.4). The frontend should treat it as expired.
 
 **POST /investments**
 
@@ -351,9 +367,10 @@ HTTP 201:
   "investorId": "investor-id",
   "projectId": "project-id",
   "amount": 10000,
-  "trustIndexSnapshot": 50,
+  "trustIndexSnapshot": null,
   "state": "PENDING",
-  "createdAt": "2026-12-17T10:00:00.000Z"
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "expiresAt": "2026-12-17T10:30:00.000Z"
 }
 ```
 
@@ -369,6 +386,8 @@ No request body. HTTP 200:
 
 `state` is `LOCKED` when the automatic lock happens. It is `COMMITTED` when the lock does not happen: the M4 project is not `open` or cannot be found (see 2.3). A retry on a `COMMITTED` escrow performs only the lock and returns `LOCKED` or `COMMITTED`. The answer is the same for the same escrow state and project status.
 
+HTTP 409 `RESERVATION_EXPIRED` when the reservation has expired (see 2.4). The investment is `CANCELLED` by then, and the investor has to create a new one.
+
 **POST /investments/:id/cancel**
 
 No request body (free text is not accepted, see 2.3). HTTP 200:
@@ -376,6 +395,8 @@ No request body (free text is not accepted, see 2.3). HTTP 200:
 ```json
 { "state": "CANCELLED" }
 ```
+
+An expired reservation also returns this, on every call (see 2.4).
 
 **GET /investments/mine**
 
@@ -388,9 +409,10 @@ HTTP 200: an array of `InvestmentView`, newest first. The array is empty when th
     "investorId": "investor-id",
     "projectId": "project-id",
     "amount": 10000,
-    "trustIndexSnapshot": 50,
+    "trustIndexSnapshot": null,
     "state": "LOCKED",
-    "createdAt": "2026-12-17T10:00:00.000Z"
+    "createdAt": "2026-12-17T10:00:00.000Z",
+    "expiresAt": null
   }
 ]
 ```
@@ -421,9 +443,10 @@ interface InvestmentDetailView extends InvestmentView {
   "investorId": "investor-id",
   "projectId": "project-id",
   "amount": 10000,
-  "trustIndexSnapshot": 50,
+  "trustIndexSnapshot": null,
   "state": "LOCKED",
   "createdAt": "2026-12-17T10:00:00.000Z",
+  "expiresAt": null,
   "transitions": [
     {
       "id": "transition-1",
@@ -474,13 +497,13 @@ The investor is read from the token only (`req.user.id`).
 
 **Authorization per route:**
 
-| Route                          | Not logged in | Allowed roles       | Other rules                                                                                                                                                                                  |
-| ------------------------------ | ------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /investments`            | 401           | `investor`          | Other roles get 403.                                                                                                                                                                         |
-| `POST /investments/:id/commit` | 401           | `investor`          | Admin and other roles get 403. Another investor's investment gets 403. Unknown id gets 404.                                                                                                  |
-| `POST /investments/:id/cancel` | 401           | `investor`, `admin` | Investor: own investment only (403 otherwise), from `PENDING` or `COMMITTED`. From `LOCKED` an investor gets 403; admin may cancel. `RELEASED` and `CANCELLED` get 409. Unknown id gets 404. |
-| `GET /investments/mine`        | 401           | `investor`          | Admin and other roles get 403.                                                                                                                                                               |
-| `GET /investments/:id`         | 401           | `investor`, `admin` | Investor: own investment only (403 otherwise). Admin may view any. `regulator` and `company` get 403. Unknown id gets 404.                                                                   |
+| Route                          | Not logged in | Allowed roles       | Other rules                                                                                                                                                                                                                                                                                              |
+| ------------------------------ | ------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /investments`            | 401           | `investor`          | Other roles get 403.                                                                                                                                                                                                                                                                                     |
+| `POST /investments/:id/commit` | 401           | `investor`          | Admin and other roles get 403. Another investor's investment and an unknown id get the same 404.                                                                                                                                                                                                         |
+| `POST /investments/:id/cancel` | 401           | `investor`, `admin` | Investor: own investment only (another investor's gets the same 404 as an unknown id), from `PENDING` or `COMMITTED`. From `LOCKED` an investor gets 403; admin may cancel. `RELEASED` and `CANCELLED` get 409, except a reservation cancelled by expiry, which gets 200 (see 2.4). Unknown id gets 404. |
+| `GET /investments/mine`        | 401           | `investor`          | Admin and other roles get 403.                                                                                                                                                                                                                                                                           |
+| `GET /investments/:id`         | 401           | `investor`, `admin` | Investor: own investment only (another investor's gets the same 404 as an unknown id). Admin may view any. `regulator` and `company` get 403.                                                                                                                                                            |
 
 ### 3.5 GET /escrow/:projectId/history
 
@@ -508,15 +531,15 @@ Detailed response format will be defined before Sprint 3 implementation.
 
 ### 3.7 Errors
 
-| Status | When                                                                                      |
-| ------ | ----------------------------------------------------------------------------------------- |
-| 400    | Invalid input (amount <= 0, wrong type)                                                   |
-| 401    | Not logged in                                                                             |
-| 403    | Wrong role, investor not verified, not the owner                                          |
-| 404    | Project or investment not found, or project not public                                    |
-| 409    | Illegal state change, project not open, amount above remaining funding, concurrent change |
+| Status | When                                                                                                                                   |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | Invalid input (amount <= 0, wrong type)                                                                                                |
+| 401    | Not logged in                                                                                                                          |
+| 403    | Wrong role, investor not verified, owner cancelling `LOCKED`                                                                           |
+| 404    | Not found, project not public, or another investor's investment                                                                        |
+| 409    | Illegal state change, project not open, amount above remaining funding, concurrent change, expired reservation (`RESERVATION_EXPIRED`) |
 
-"Project not open" returns 409 only when **creating** an investment (`POST /investments`). It does not apply to `POST /investments/:id/commit`: when the M4 project is not `open` (or cannot be found) at commit time, commit returns 200 `{ state: 'COMMITTED' }` and writes no lock (see 2.3). Commit returns 409 only for an illegal state change (the escrow is `LOCKED`, `RELEASED` or `CANCELLED`) or a concurrent change.
+"Project not open" returns 409 only when **creating** an investment (`POST /investments`). It does not apply to `POST /investments/:id/commit`: when the M4 project is not `open` (or cannot be found) at commit time, commit returns 200 `{ state: 'COMMITTED' }` and writes no lock (see 2.3). Commit returns 409 only for an illegal state change (the escrow is `LOCKED`, `RELEASED` or `CANCELLED`) a concurrent change, or the reservation has expired.
 
 ---
 
@@ -1016,9 +1039,10 @@ Every implemented M2 route and exported service function must have tests.
 
 - All 25 pairs of states (allowed and not allowed).
 - Amount <= 0, unknown project, project not open, amount above remaining funding.
-- A non-investor gets 403; an unverified investor gets 403; another investor's investment gets 403.
+- A non-investor gets 403; an unverified investor gets 403; another investor's investment gets the same 404 as an unknown id.
 - Committing an escrow that is `COMMITTED` is an idempotent retry: it writes no second commit transition and may complete the automatic lock (200 `COMMITTED`, or 200 `LOCKED` when the lock succeeds).
 - Committing an escrow that is `LOCKED`, `RELEASED` or `CANCELLED` gets 409.
+- Reservation expiry (2.4): the 30-minute boundary, capacity reuse, commit and cancel after expiry, and the create, commit, cancel and sweep races against PostgreSQL.
 - The transaction rolls back when the log insert fails.
 - Releasing twice with the same `reportId` releases once.
 - Release is rejected when nothing is `LOCKED`, and blocked on high risk.
@@ -1067,3 +1091,6 @@ These items need agreement from other module owners. Until an owner confirms, th
 - 2026-12-17: Documentation corrections. Section 8: replaced "Committing twice gets 409" with the real retry behaviour (`COMMITTED` retry is idempotent and may complete the lock; `LOCKED`, `RELEASED` and `CANCELLED` get 409). Section 3.4: authentication and roles are now described per route (admin may cancel and view any investment). Section 3.7: "project not open" is 409 on create only; commit with a non-open M4 project stays 200 `COMMITTED`. Section 9: agreement #10 (M5 deduplication) is now Agreed; #11 stays Pending. D1 stays pending with M4, does not block Sprint 2 create, commit and cancel, and must be resolved before Sprint 3 release (agreement #4, Sections 2.2 and 7).
 - 2026-12-17: Sprint 2 investment API. Section 3.4 now documents the actual response formats (create, commit, cancel, `mine`, detail with `transitions[]`) in 3.4.1, and the validation errors and per-route authorization in 3.4.2. No agreed decision was changed and the escrow state machine is unchanged.
 - 2026-12-22: Sprint 2 monetary rules. The maximum investment `amount` is now `999999999999.99` (was `1e15`), the largest value that fits `Decimal(14,2)`. Section 2.1 states that `fundedAmount` is the actual sum of `COMMITTED`, `LOCKED` and `RELEASED` investments (`PENDING` and `CANCELLED` excluded), and separates it from the reserved amount (`PENDING`, `COMMITTED`, `LOCKED`, `RELEASED`; `CANCELLED` reserves nothing). The response structure and field types are unchanged.
+- 2026-12-22: Ownership privacy (PR #69 review). `GET /investments/:id`, `commit` and `cancel` answer another investor's investment with the same 404 as an unknown id (previously 403). Wrong roles and an owner cancelling `LOCKED` still get 403; escrow transitions are unchanged.
+- 2026-12-22: Trust Index snapshot (PR #69 review). `POST /investments` stores `trustIndexSnapshot: null` when the M5 `components` object is empty, instead of the placeholder score. Response field types, the M5 API and escrow behaviour are unchanged; rows already stored are not changed.
+- 2026-12-22: Reservation expiry (PR #69 review). `PENDING` investments reserve capacity for 30 minutes (new section 2.4). `InvestmentView` gains `expiresAt`; commit can return 409 `RESERVATION_EXPIRED`; cancelling an expired reservation returns 200. All funding state changes take the project lock. The state machine and database schema are unchanged.

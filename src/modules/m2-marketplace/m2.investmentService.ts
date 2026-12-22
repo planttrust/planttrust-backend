@@ -15,13 +15,19 @@ import { prisma } from '../../shared/prisma';
 import { userService } from '../m1-users/m1.service';
 import { projectService } from '../m4-geofencing/m4.service';
 import { auditService, trustIndexService } from '../m5-audit/m5.service';
+import {
+  dbNow,
+  expiresAtOf,
+  expiryCutoff,
+  lockProjectFunding,
+  sweepExpiredReservations,
+} from './m2.expiry';
 import { moneyOf } from './m2.money';
 
 /** Escrow states that count toward the funding goal (contract 2.1). */
 export const FUNDED_STATES: EscrowState[] = ['COMMITTED', 'LOCKED', 'RELEASED'];
 
-/** Escrow states that reserve funding capacity: the funded states plus PENDING. CANCELLED frees it. */
-export const RESERVED_STATES: EscrowState[] = ['PENDING', ...FUNDED_STATES];
+export { lockProjectFunding };
 
 export interface InvestmentView {
   id: string;
@@ -31,6 +37,7 @@ export interface InvestmentView {
   trustIndexSnapshot: number | null;
   state: EscrowState;
   createdAt: string;
+  expiresAt: string | null; // when a PENDING reservation expires; null in every other state
 }
 
 export interface TransitionView {
@@ -63,6 +70,10 @@ function toView(investment: InvestmentWithEscrow): InvestmentView {
     trustIndexSnapshot: investment.trustIndexSnapshot,
     state: investment.escrowRecord.state,
     createdAt: investment.createdAt.toISOString(),
+    expiresAt:
+      investment.escrowRecord.state === 'PENDING'
+        ? expiresAtOf(investment.createdAt).toISOString()
+        : null,
   };
 }
 
@@ -104,24 +115,26 @@ export function fundedAmountOf(
   return sumByState(client, projectId, FUNDED_STATES);
 }
 
-/** Reserved amount (contract 2.1): PENDING, COMMITTED, LOCKED and RELEASED. Not the public fundedAmount. */
-export function reservedAmountOf(
+/**
+ * Reserved amount (contract 2.1): COMMITTED, LOCKED and RELEASED, plus PENDING reservations that have
+ * not expired at `now`. CANCELLED frees capacity. This is not the public fundedAmount.
+ */
+export async function reservedAmountOf(
   client: Pick<Prisma.TransactionClient, 'investment'>,
   projectId: string,
+  now: Date,
 ): Promise<Prisma.Decimal> {
-  return sumByState(client, projectId, RESERVED_STATES);
-}
-
-/**
- * Takes a PostgreSQL transaction-level advisory lock for one project. Requests for the same project
- * wait for each other; other projects are not blocked. The lock is released automatically when the
- * surrounding transaction commits or rolls back. The key is a stable 64-bit hash of the project id.
- */
-export async function lockProjectFunding(
-  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
-  projectId: string,
-): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'m2:project-funding:' + projectId}, 0))`;
+  const result = await client.investment.aggregate({
+    where: {
+      projectId,
+      OR: [
+        { escrowRecord: { is: { state: { in: FUNDED_STATES } } } },
+        { createdAt: { gt: expiryCutoff(now) }, escrowRecord: { is: { state: 'PENDING' } } },
+      ],
+    },
+    _sum: { amount: true },
+  });
+  return moneyOf(result._sum.amount ?? 0);
 }
 
 export const investmentService = {
@@ -142,13 +155,19 @@ export const investmentService = {
     if (project.status !== 'open') throw conflict('This project is not open for investment');
 
     const trustIndex = await trustIndexService.get(project.companyId);
-    const trustIndexSnapshot = trustIndex.score;
+    // Empty components means M5 has not calculated a score yet; its placeholder is not stored.
+    const trustIndexSnapshot =
+      Object.keys(trustIndex.components).length > 0 ? trustIndex.score : null;
+
+    // Records expired reservations as CANCELLED. Never throws, and the check below ignores them anyway.
+    await sweepExpiredReservations(project.id);
 
     const requested = moneyOf(amount);
     const created = await prisma.$transaction(async (tx) => {
       // Serialize per project, then check capacity and insert while holding the lock.
       await lockProjectFunding(tx, project.id);
-      const reservedAmount = await reservedAmountOf(tx, project.id);
+      const now = await dbNow(tx); // after the lock: see dbNow
+      const reservedAmount = await reservedAmountOf(tx, project.id, now);
       const available = moneyOf(project.fundingGoal).minus(reservedAmount);
       if (available.lte(0)) throw conflict('This project is already fully funded');
       if (requested.gt(available)) {
@@ -161,6 +180,7 @@ export const investmentService = {
           projectId: project.id,
           amount: requested.toFixed(2),
           trustIndexSnapshot,
+          createdAt: now, // database time, the same clock that decides expiry
         },
       });
       const escrowRecord = await tx.escrowRecord.create({
@@ -210,7 +230,10 @@ export const investmentService = {
     return rows.filter((r) => r.escrowRecord).map((r) => toView(r as InvestmentWithEscrow));
   },
 
-  /** One investment with its transition history: the owner investor, or any admin. */
+  /**
+   * One investment with its transition history: the owner investor, or any admin.
+   * Another investor gets the same 404 as for an unknown id; other roles get 403.
+   */
   async getById(investmentId: string, actor: AuthUser): Promise<InvestmentDetailView> {
     const investment = await prisma.investment.findUnique({
       where: { id: investmentId },
@@ -218,9 +241,9 @@ export const investmentService = {
     });
     if (!investment?.escrowRecord) throw notFoundError('Investment not found');
 
-    const isOwner = actor.role === 'investor' && investment.investorId === actor.id;
-    if (actor.role !== 'admin' && !isOwner) {
-      throw forbidden('You can only view your own investments');
+    if (actor.role !== 'admin') {
+      if (actor.role !== 'investor') throw forbidden('You can only view your own investments');
+      if (investment.investorId !== actor.id) throw notFoundError('Investment not found');
     }
     return toDetail(investment as InvestmentWithHistory);
   },

@@ -65,14 +65,16 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  // Investments with transition history stay: that history is append-only. Project ids are unique
+  // per run, so leftovers never affect another test.
   const investments = await prisma.investment.findMany({
-    where: { projectId: { in: projectIds } },
+    where: {
+      projectId: { in: projectIds },
+      escrowRecord: { is: { transitions: { none: {} } } },
+    },
     select: { id: true },
   });
   const ids = investments.map((i) => i.id);
-  await prisma.escrowStateTransition.deleteMany({
-    where: { escrow: { investmentId: { in: ids } } },
-  });
   await prisma.escrowRecord.deleteMany({ where: { investmentId: { in: ids } } });
   await prisma.investment.deleteMany({ where: { id: { in: ids } } });
   projectIds.length = 0;
@@ -95,7 +97,7 @@ async function seed(projectId: string, amount: number | string, state: string) {
 
 // Decimal compared as an exact two-decimal string, never as a float.
 const reserved = async (projectId: string) =>
-  (await reservedAmountOf(prisma, projectId)).toFixed(2);
+  (await reservedAmountOf(prisma, projectId, new Date())).toFixed(2);
 const funded = async (projectId: string) => (await fundedAmountOf(prisma, projectId)).toFixed(2);
 
 describe('reservedAmount', () => {
@@ -300,7 +302,7 @@ describe('exact money arithmetic', () => {
       amounts.map((a, i) => investmentService.create(`inv-${i}`, p, a)),
     );
     expect(results.some((r) => r.status === 'fulfilled')).toBe(true);
-    const total = await reservedAmountOf(prisma, p);
+    const total = await reservedAmountOf(prisma, p, new Date());
     expect(total.lessThanOrEqualTo(moneyOf(goals.get(p) ?? 0))).toBe(true);
     expect(total.greaterThan(0)).toBe(true);
   });

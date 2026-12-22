@@ -8,7 +8,9 @@ import * as escrow from './m2.escrow';
 import { investmentEscrowService } from './m2.escrowService';
 import { projectService, type ProjectSummary } from '../m4-geofencing/m4.service';
 
-vi.mock('../../shared/prisma', () => ({ prisma: { investment: { findUnique: vi.fn() } } }));
+vi.mock('../../shared/prisma', () => ({
+  prisma: { $transaction: vi.fn(), investment: { findUnique: vi.fn() } },
+}));
 vi.mock('./m2.escrow', () => ({ transitionEscrow: vi.fn() }));
 vi.mock('../m5-audit/m5.service', () => ({ auditService: { anchor: vi.fn() } }));
 vi.mock('../m4-geofencing/m4.service', () => ({ projectService: { getById: vi.fn() } }));
@@ -18,13 +20,20 @@ const otherInvestor: AuthUser = { id: 'investor-2', role: 'investor' };
 const admin: AuthUser = { id: 'admin-1', role: 'admin' };
 const regulator: AuthUser = { id: 'reg-1', role: 'regulator' };
 
+const createdAt = new Date('2026-12-01T10:00:00.000Z');
+const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn(), escrowRecord: { findUnique: vi.fn() } };
+
+/** The state both reads see: the one before the lock and the one under it. */
 function setState(state: EscrowState) {
+  const escrowRecord = { id: 'es-1', investmentId: 'inv-1', state };
   vi.mocked(prisma.investment.findUnique).mockResolvedValue({
     id: 'inv-1',
     investorId: owner.id,
     projectId: 'project-1',
-    escrowRecord: { id: 'es-1', investmentId: 'inv-1', state },
+    createdAt,
+    escrowRecord,
   } as never);
+  tx.escrowRecord.findUnique.mockResolvedValue({ ...escrowRecord, transitions: [] });
 }
 
 /** The underlying M4 project status (the escrow lock depends on this, not on M2's derived listing). */
@@ -50,7 +59,14 @@ beforeEach(() => {
     escrow: { id: req.escrowId, investmentId: 'inv-1', state: req.toState },
   }));
   vi.mocked(auditService.anchor).mockResolvedValue({} as never);
+  vi.mocked(prisma.$transaction).mockImplementation((async (fn: (t: unknown) => unknown) =>
+    fn(tx)) as never);
+  tx.$queryRaw.mockResolvedValue([{ now: createdAt }]); // a reservation made just now
 });
+
+/** Moves the database clock to `ms` after the investment was created. */
+const clockAt = (ms: number) =>
+  tx.$queryRaw.mockResolvedValue([{ now: new Date(createdAt.getTime() + ms) }]);
 
 const targets = () => vi.mocked(escrow.transitionEscrow).mock.calls.map(([r]) => r.toState);
 const statusOf = async (p: Promise<unknown>) => {
@@ -170,8 +186,17 @@ describe('commit', () => {
     expect(targets()).toEqual([]);
   });
 
+  it('returns 404 for another investor, the same as for an unknown id', async () => {
+    setState('PENDING');
+    await expect(investmentEscrowService.commit('inv-1', otherInvestor)).rejects.toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+      message: 'Investment not found',
+    });
+    expect(targets()).toEqual([]);
+  });
+
   it.each([
-    ['another investor', otherInvestor],
     ['an admin', admin],
     ['a regulator', regulator],
   ])('returns 403 for %s', async (_n, actor) => {
@@ -229,9 +254,22 @@ describe('cancel', () => {
     });
   });
 
-  it('returns 403 for another investor and for a regulator', async () => {
+  // Every state, so a foreign id never reveals itself through a 403 (LOCKED) or 409 (final).
+  it.each<EscrowState>(['PENDING', 'COMMITTED', 'LOCKED', 'RELEASED', 'CANCELLED'])(
+    'returns 404 to another investor when %s',
+    async (s) => {
+      setState(s);
+      await expect(investmentEscrowService.cancel('inv-1', otherInvestor)).rejects.toMatchObject({
+        status: 404,
+        code: 'NOT_FOUND',
+        message: 'Investment not found',
+      });
+      expect(targets()).toEqual([]);
+    },
+  );
+
+  it('returns 403 for a regulator', async () => {
     setState('PENDING');
-    expect(await statusOf(investmentEscrowService.cancel('inv-1', otherInvestor))).toBe(403);
     expect(await statusOf(investmentEscrowService.cancel('inv-1', regulator))).toBe(403);
     expect(targets()).toEqual([]);
   });
@@ -239,6 +277,56 @@ describe('cancel', () => {
   it.each<EscrowState>(['RELEASED', 'CANCELLED'])('returns 409 from final state %s', async (s) => {
     setState(s);
     expect(await statusOf(investmentEscrowService.cancel('inv-1', admin))).toBe(409);
+    expect(targets()).toEqual([]);
+  });
+});
+
+describe('reservation expiry', () => {
+  const THIRTY_MINUTES = 30 * 60 * 1000;
+
+  it('still commits one millisecond before the 30 minutes are up', async () => {
+    setState('PENDING');
+    listingStatus('open');
+    clockAt(THIRTY_MINUTES - 1);
+
+    await expect(investmentEscrowService.commit('inv-1', owner)).resolves.toEqual({
+      state: 'LOCKED',
+    });
+  });
+
+  it('expires at exactly 30 minutes: cancelled by the system, then 409', async () => {
+    setState('PENDING');
+    clockAt(THIRTY_MINUTES);
+
+    await expect(investmentEscrowService.commit('inv-1', owner)).rejects.toMatchObject({
+      status: 409,
+      code: 'RESERVATION_EXPIRED',
+    });
+    expect(targets()).toEqual(['CANCELLED']);
+    expect(vi.mocked(escrow.transitionEscrow).mock.calls[0][0]).toMatchObject({
+      actorId: 'system',
+      reason: 'Reservation expired',
+      allowedFrom: ['PENDING'],
+    });
+    expect(projectService.getById).not.toHaveBeenCalled();
+  });
+
+  it('takes the project lock before reading the database time', async () => {
+    setState('PENDING');
+    listingStatus('funded');
+    await investmentEscrowService.commit('inv-1', owner);
+
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.$queryRaw.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each<EscrowState>(['COMMITTED', 'LOCKED', 'RELEASED'])('never expires %s', async (s) => {
+    setState(s);
+    listingStatus('funded');
+    clockAt(THIRTY_MINUTES * 100);
+
+    await investmentEscrowService.commit('inv-1', owner).catch(() => undefined);
     expect(targets()).toEqual([]);
   });
 });
