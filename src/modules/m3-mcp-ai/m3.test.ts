@@ -320,6 +320,20 @@ describe('planReply (Sprint 2 rules)', () => {
     });
   });
 
+  it.each([
+    ['I want to invest in something that grows fast', 'list_open_projects'],
+    ['is it a good time to invest?', 'list_open_projects'],
+  ])('"%s" with no earlier project → %s (it/this/that do not point back)', (message, tool) => {
+    expect(planReply(message, namedListings)).toEqual({ kind: 'tool', tool });
+  });
+
+  it.each(['what is this?', 'tell me about it'])(
+    'gives the help reply for "%s" when nothing was talked about yet',
+    (message) => {
+      expect(planReply(message, namedListings)).toEqual({ kind: 'help' });
+    },
+  );
+
   it('a named project wins over the last one', () => {
     expect(planReply('and the trust index of Pedro?', namedListings, kandyId)).toMatchObject({
       projectId: pedroId,
@@ -759,6 +773,13 @@ describe('POST /api/mcp-ai/chat (Sprint 2: one project)', () => {
       'The Trust Index of the company behind Pedro hill-country tea replanting has not been calculated yet.',
     );
     expect(res.body.data.trustIndex.score).toBeNull();
+  });
+
+  it('lists the open projects for "I want to invest in something that grows fast"', async () => {
+    vi.spyOn(listingService, 'list').mockResolvedValue(namedListings);
+    const res = await sendChat({ message: 'I want to invest in something that grows fast' });
+    expect(res.body.toolUsed).toBe('list_open_projects');
+    expect(res.body.reply).toContain('3 projects are open for investment');
   });
 
   it('asks which project when it is not clear, with no tool', async () => {

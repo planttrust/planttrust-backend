@@ -182,7 +182,8 @@ A project the user may not see gets exactly the same answer as one that doesn't 
   ```
 
 - **Project totals only.** It never returns investors, single investments or their escrow states.
-- `fundedAmount` is `0` until M2's investing is merged (M2 Sprint 2). M3 needs no change then.
+- `fundedAmount` is real since M2's Sprint 2 investing (PR #69): it counts committed, locked and
+  released investments.
 - A `draft` or `completed` project has no marketplace listing: `escrow` is `null` and the text says
   there is no funding information for it.
 
@@ -247,7 +248,7 @@ nothing is made up. The first matching row wins:
 | is about several projects ("projects", "listings") and names none, e.g. "which projects are open for funding?" | `list_open_projects` |
 | mentions trust ("trust index", "trust score", "trustworthy")                                                   | `get_trust_index`    |
 | mentions funding ("escrow", "funded", "funding", "raised")                                                     | `get_escrow_status`  |
-| names a project, or refers back to one ("tell me about it")                                                    | `get_project`        |
+| names a project, or refers back to the one this conversation was about ("tell me about it")                    | `get_project`        |
 | uses another Sprint 1 word ("open", "invest…", "available")                                                    | `list_open_projects` |
 | anything else                                                                                                  | none (help reply)    |
 
@@ -256,7 +257,8 @@ nothing is made up. The first matching row wins:
 1. The words of the question are compared with the title and location of M2's listings
    (`listingService.list()`, so only open and funded projects). Common words such as "project",
    "estate" or "land" don't count.
-2. If no project is named, the last project of this conversation is used.
+2. If no project is named, the last project of this conversation is used. "it", "this" and "that"
+   only point back when there is one; otherwise the question goes on to the next rules.
 3. If there is none, or two projects match equally well, the reply asks which project is meant and
    lists up to 5 names, with `toolUsed: null` and `data: null`.
 
@@ -343,3 +345,5 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
   called `get_project`. The AI model moves to Sprint 4 and `GET /chat/conversations` to Sprint 5, to
   match ClickUp.
 - 2026-12-22: the three Sprint 2 tools and the `/chat` rules are real.
+- 2026-12-24: "it" / "this" / "that" only point back when the conversation already has a project
+  (review of #70). `fundedAmount` is real now that M2's investing is merged.

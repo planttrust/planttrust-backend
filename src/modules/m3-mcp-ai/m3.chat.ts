@@ -101,7 +101,11 @@ export function planReply(message: string, listings: Listing[], lastProjectId?: 
   let tool: string | null = null;
   if (TRUST.test(message)) tool = 'get_trust_index';
   else if (FUNDING.test(message)) tool = 'get_escrow_status';
-  else if (named.kind !== 'none' || REFERS_BACK.test(message)) tool = 'get_project';
+  // "it", "this" and "that" are in many normal questions ("something that grows fast"), so they
+  // only point back when this conversation already has a project.
+  else if (named.kind !== 'none' || (lastProjectId && REFERS_BACK.test(message))) {
+    tool = 'get_project';
+  }
 
   if (tool) {
     if (named.kind === 'one') return { kind: 'tool', tool, projectId: named.projectId };
