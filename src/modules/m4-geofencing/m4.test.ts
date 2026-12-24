@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
@@ -6,6 +6,7 @@ import { signToken } from '../../shared/auth';
 import { prisma } from '../../shared/prisma';
 import { userService } from '../m1-users/m1.service';
 import { auditService } from '../m5-audit/m5.service';
+import { buildJpeg } from './m4.exif.fixture';
 import { projectService } from './m4.service';
 
 const app = createApp();
@@ -122,6 +123,24 @@ describe('m4-geofencing', () => {
     it('rejects an unknown district and a missing title (400)', async () => {
       expect((await register(tokenA, { ...validBody, district: 'Atlantis' })).status).toBe(400);
       expect((await register(tokenA, { ...validBody, title: undefined })).status).toBe(400);
+    });
+
+    it('refuses land under 0.5 ha or over 5,000 ha (400)', async () => {
+      // A square with sides of `size` degrees: 0.0005° is about 0.3 ha, 0.1° about 12,000 ha.
+      const square = (size: number) => [
+        { lat: 7.29, lng: 80.63 },
+        { lat: 7.29, lng: 80.63 + size },
+        { lat: 7.29 + size, lng: 80.63 + size },
+        { lat: 7.29 + size, lng: 80.63 },
+        { lat: 7.29, lng: 80.63 },
+      ];
+      const small = await register(tokenA, { ...validBody, boundary: square(0.0005) });
+      expect(small.status).toBe(400);
+      expect(JSON.stringify(small.body.error)).toContain('at least 0.5 hectares');
+
+      const large = await register(tokenA, { ...validBody, boundary: square(0.1) });
+      expect(large.status).toBe(400);
+      expect(JSON.stringify(large.body.error)).toContain('at most 5000 hectares');
     });
 
     it('saves the project and its land, and anchors PROJECT_REGISTERED with hashes only', async () => {
@@ -327,6 +346,116 @@ describe('m4-geofencing', () => {
     it('needs a login (401)', async () => {
       const res = await request(app).post('/api/geofencing/check').send({});
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe('POST /photos/check', () => {
+    const checkPhotoRequest = (
+      token: string,
+      projectId: string,
+      photo?: { data: Buffer; filename: string; contentType: string },
+    ) => {
+      const req = request(app)
+        .post('/api/geofencing/photos/check')
+        .set('Authorization', `Bearer ${token}`)
+        .field('projectId', projectId);
+      return photo
+        ? req.attach('photo', photo.data, {
+            filename: photo.filename,
+            contentType: photo.contentType,
+          })
+        : req;
+    };
+    const jpeg = (data: Buffer) => ({ data, filename: 'site.jpg', contentType: 'image/jpeg' });
+
+    it('says a photo taken inside the land is inside', async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'Photo inside' });
+      const data = buildJpeg({
+        lat: 7.295,
+        lng: 80.635,
+        takenAt: '2026:12:10 09:30:00',
+        offset: '+05:30',
+        make: 'Google',
+        model: 'Pixel 8',
+      });
+      const res = await checkPhotoRequest(tokenA, project.id, jpeg(data));
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        projectId: project.id,
+        hasGps: true,
+        inside: true,
+        takenAt: '2026-12-10T04:00:00.000Z',
+        device: 'Google Pixel 8',
+      });
+      expect(res.body.lat).toBeCloseTo(7.295, 5);
+      expect(res.body.lng).toBeCloseTo(80.635, 5);
+      expect(res.body.photoHash).toBe(createHash('sha256').update(data).digest('hex'));
+    });
+
+    it('says a photo taken elsewhere is outside', async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'Photo outside' });
+      const res = await checkPhotoRequest(
+        tokenA,
+        project.id,
+        jpeg(buildJpeg({ lat: 6.9271, lng: 79.8612 })),
+      );
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ hasGps: true, inside: false });
+    });
+
+    it('reports a photo without GPS data as inside: null', async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'Photo no GPS' });
+      const res = await checkPhotoRequest(tokenA, project.id, jpeg(buildJpeg()));
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        projectId: project.id,
+        hasGps: false,
+        lat: null,
+        lng: null,
+        inside: null,
+        takenAt: null,
+        device: null,
+      });
+      expect(res.body.photoHash).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("returns 404 for another company's project", async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'Not yours' });
+      const res = await checkPhotoRequest(
+        tokenB,
+        project.id,
+        jpeg(buildJpeg({ lat: 7.295, lng: 80.635 })),
+      );
+      expect(res.status).toBe(404);
+    });
+
+    it('returns 404 for an unknown project', async () => {
+      const res = await checkPhotoRequest(tokenA, randomUUID(), jpeg(buildJpeg()));
+      expect(res.status).toBe(404);
+    });
+
+    it('returns 400 when the photo is missing or the file type is not allowed', async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'Bad upload' });
+      expect((await checkPhotoRequest(tokenA, project.id)).status).toBe(400);
+      const text = { data: Buffer.from('hello'), filename: 'a.txt', contentType: 'text/plain' };
+      expect((await checkPhotoRequest(tokenA, project.id, text)).status).toBe(400);
+    });
+
+    it('accepts JPEG only: PNG and PDF are refused (400)', async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'JPEG only' });
+      for (const contentType of ['image/png', 'application/pdf']) {
+        const file = { data: Buffer.from('not a jpeg'), filename: 'site', contentType };
+        const res = await checkPhotoRequest(tokenA, project.id, file);
+        expect(res.status).toBe(400);
+        expect(res.body.error.message).toBe('The photo must be a JPEG');
+      }
+    });
+
+    it('needs a login (401) and the company role (403)', async () => {
+      const anon = await request(app).post('/api/geofencing/photos/check');
+      expect(anon.status).toBe(401);
+      const investor = await checkPhotoRequest(investorToken, randomUUID(), jpeg(buildJpeg()));
+      expect(investor.status).toBe(403);
     });
   });
 });

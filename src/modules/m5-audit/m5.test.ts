@@ -125,6 +125,69 @@ describe('m5-audit', () => {
       },
     );
 
+    const recentEvents = () => request(app).get('/api/audit/dashboard/events');
+
+    it('restricts recent audit events to regulators', async () => {
+      expect((await recentEvents()).status).toBe(401);
+      const res = await recentEvents().set(
+        'Authorization',
+        'Bearer ' + signToken({ id: 'test-investor', role: 'investor' }),
+      );
+      expect(res.status).toBe(403);
+    });
+
+    it('lists recent audits with exact transaction metadata and no internal fields', async () => {
+      const hash = sha256(refId);
+      const pendingHash = sha256(refId + '-pending');
+      const createdAt = new Date('2026-12-21T04:30:00.000Z');
+      const anchoredAt = new Date('2026-12-22T04:30:00.000Z');
+      await prisma.auditTrail.createMany({
+        data: [
+          { type: 'GENESIS', refId, hash: pendingHash, createdAt },
+          {
+            type: 'PROJECT_REGISTERED',
+            refId,
+            hash,
+            createdAt: anchoredAt,
+            anchoredAt,
+            status: 'anchored',
+            txHash: 'A'.repeat(64),
+            ledgerIndex: 9007199254740993n,
+          },
+        ],
+      });
+      const res = await recentEvents().set(
+        'Cookie',
+        SESSION_COOKIE + '=' + signToken({ id: 'test-regulator', role: 'regulator' }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.body.length).toBeLessThanOrEqual(20);
+      const fixtures = res.body.filter((event: { hash: string }) =>
+        [hash, pendingHash].includes(event.hash),
+      );
+      expect(fixtures).toEqual([
+        {
+          hash,
+          status: 'anchored',
+          txHash: 'A'.repeat(64),
+          ledgerIndex: '9007199254740993',
+          anchoredAt: anchoredAt.toISOString(),
+          createdAt: anchoredAt.toISOString(),
+          type: 'PROJECT_REGISTERED',
+        },
+        {
+          hash: pendingHash,
+          status: 'pending',
+          txHash: null,
+          ledgerIndex: null,
+          anchoredAt: null,
+          createdAt: createdAt.toISOString(),
+          type: 'GENESIS',
+        },
+      ]);
+    });
+
     it('counts stored events by status and includes GENESIS', async () => {
       const before = await regulatorDashboard();
       expect(before.status).toBe(200);
