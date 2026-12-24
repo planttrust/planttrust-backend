@@ -41,8 +41,27 @@ server.once('listening', () => {
   console.info(`PlantTrust API listening on http://localhost:${env.PORT}`);
   lifecycle.startWorker();
 });
-server.once('error', () => {
-  console.error('PlantTrust HTTP server error');
+// Node's raw message can contain a private address or socket path.
+const httpServerErrorMessages = {
+  EADDRINUSE: 'The listening address is already in use',
+  EADDRNOTAVAIL: 'The listening address is unavailable',
+  EACCES: 'Permission denied while opening the listener',
+  EPERM: 'Permission denied while opening the listener',
+  EMFILE: 'The process has too many open files',
+  ENFILE: 'The system has too many open files',
+  ENOBUFS: 'The system has insufficient network buffers',
+  ERR_SERVER_ALREADY_LISTEN: 'The HTTP server is already listening',
+} as const;
+
+server.once('error', (error: NodeJS.ErrnoException) => {
+  const code = error.code;
+  const known = code && Object.hasOwn(httpServerErrorMessages, code);
+  console.error('PlantTrust HTTP server error', {
+    code: known ? code : 'UNKNOWN',
+    message: known
+      ? httpServerErrorMessages[code as keyof typeof httpServerErrorMessages]
+      : 'An unexpected HTTP server error occurred',
+  });
   process.exitCode = 1;
   shutdown();
 });

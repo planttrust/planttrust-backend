@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Wallet } from 'xrpl';
+import { encode, hashes } from 'xrpl';
 import { sha256 } from './m5.hashing';
 import {
   persistPreparedAnchor,
@@ -10,45 +10,31 @@ import {
   restorePreparedAnchor,
 } from './m5.xrpl-attempts';
 
-const isolatedUrl = process.env.M5_ISOLATED_DATABASE_URL;
-const isolatedDataDir = process.env.M5_ISOLATED_DATABASE_DIR;
+import { createM5TestSchema } from '../../../test/m5-integration-db';
 const checkAgainAt = new Date('2026-12-22T09:10:00.000Z');
 const checkedAt = new Date('2026-12-22T09:09:00.000Z');
 const closeTime = '2026-12-22T09:08:59.000Z';
 
-describe.skipIf(!isolatedUrl)('XRPL attempts in disposable PostgreSQL', () => {
+describe('XRPL attempts in disposable PostgreSQL', () => {
   let db: PrismaClient;
 
+  let schema: Awaited<ReturnType<typeof createM5TestSchema>>;
+
   beforeAll(async () => {
-    const url = new URL(isolatedUrl!);
-    if (
-      url.protocol !== 'postgresql:' ||
-      url.hostname !== '127.0.0.1' ||
-      url.port !== '55487' ||
-      url.username !== 'm5_verify' ||
-      url.pathname !== '/m5_phase2_verify' ||
-      url.search ||
-      url.hash ||
-      !isolatedDataDir
-    ) {
-      throw new Error('Expected the dedicated local M5 verification database and data directory');
-    }
-    db = new PrismaClient({ datasourceUrl: url.toString() });
-    const [identity] = await db.$queryRaw<
-      Array<{ database: string; address: string; port: number; dataDir: string }>
-    >`SELECT current_database() AS "database", host(inet_server_addr()) AS address,
-        inet_server_port() AS port, current_setting('data_directory') AS "dataDir"`;
-    expect(identity).toEqual({
-      database: 'm5_phase2_verify',
-      // Docker may publish the isolated loopback port to a different internal address and port.
-      address: process.env.M5_ISOLATED_DATABASE_SERVER_ADDRESS ?? '127.0.0.1',
-      port: Number(process.env.M5_ISOLATED_DATABASE_SERVER_PORT ?? '55487'),
-      dataDir: isolatedDataDir,
-    });
-  });
+    schema = await createM5TestSchema(`
+      INSERT INTO merkle_batches (id, "merkleRoot", "leafCount")
+      VALUES ('pre-phase2-merkle', repeat('c', 64), 1);
+      INSERT INTO audit_trails (id, type, "refId", hash)
+      VALUES ('pre-phase2-pending', 'GENESIS', 'pre-phase2-baseline', repeat('a', 64));
+      INSERT INTO audit_trails (id, type, "refId", hash, status, "txHash", "ledgerIndex", "merkleBatchId", "leafIndex")
+      VALUES ('pre-phase2-anchored', 'GENESIS', 'pre-phase2-baseline', repeat('b', 64), 'anchored',
+              repeat('A', 64), 9007199254740993, 'pre-phase2-merkle', 0);
+    `);
+    db = await schema.connect();
+  }, 30_000);
 
   afterAll(async () => {
-    await db?.$disconnect();
+    await schema?.close();
   });
 
   async function audit() {
@@ -167,11 +153,13 @@ describe.skipIf(!isolatedUrl)('XRPL attempts in disposable PostgreSQL', () => {
 
   it('restores exact signed fields and leaves the public audit pending after submission', async () => {
     const row = await audit();
-    const wallet = Wallet.generate();
-    const prepared = prepare(row.hash, wallet.classicAddress);
-    const signed = wallet.sign({
+    const prepared = prepare(row.hash, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh');
+    // Encode signed-format fields with an intentionally invalid signature. There is no signing.
+    const txBlob = encode({
       TransactionType: 'AccountSet',
-      Account: wallet.classicAddress,
+      Account: prepared.account,
+      SigningPubKey: 'ED' + '00'.repeat(32),
+      TxnSignature: '00'.repeat(64),
       Fee: '12',
       Sequence: prepared.sequence,
       LastLedgerSequence: prepared.lastLedgerSequence,
@@ -184,7 +172,7 @@ describe.skipIf(!isolatedUrl)('XRPL attempts in disposable PostgreSQL', () => {
         },
       ],
     });
-    const attempt = { ...prepared, txHash: signed.hash, txBlob: signed.tx_blob };
+    const attempt = { ...prepared, txHash: hashes.hashSignedTx(txBlob), txBlob };
     await persistPreparedAnchor(db, row.id, attempt);
     expect(
       restorePreparedAnchor(

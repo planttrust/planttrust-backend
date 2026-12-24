@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAnchorCycle } from './m5.xrpl-worker';
 import {
@@ -7,6 +7,7 @@ import {
   type AnchorOutcome,
   type PreparedAnchorTx,
 } from '../../shared/xrpl';
+import { createM5TestSchema } from '../../../test/m5-integration-db';
 import { recordAnchorOutcome } from './m5.xrpl-attempts';
 
 vi.mock('../../config/env', () => ({
@@ -38,7 +39,6 @@ vi.mock('xrpl', async (importOriginal) => {
   };
 });
 
-const isolatedUrl = process.env.M5_WORKER_DATABASE_URL;
 const clockStart = Date.parse('2026-12-22T10:00:00Z');
 const account = 'rWorkerFixture';
 
@@ -94,35 +94,18 @@ function validated(prepared: PreparedAnchorTx): AnchorOutcome {
   };
 }
 
-describe.skipIf(!isolatedUrl)('M5 worker with PostgreSQL coordination', () => {
+describe('M5 worker with PostgreSQL coordination', () => {
   let first: PrismaClient;
   let second: PrismaClient;
   let xrpl: ReturnType<typeof mockXrpl>;
   let clock: number;
 
+  let schema: Awaited<ReturnType<typeof createM5TestSchema>>;
+
   beforeAll(async () => {
-    const url = new URL(isolatedUrl!);
-    if (
-      url.protocol !== 'postgresql:' ||
-      url.hostname !== '127.0.0.1' ||
-      url.port !== '55487' ||
-      url.username !== 'm5_verify' ||
-      url.pathname !== '/m5_worker_verify' ||
-      url.search ||
-      url.hash ||
-      !process.env.M5_ISOLATED_DATABASE_DIR
-    )
-      throw new Error('Expected the disposable worker database');
-    first = new PrismaClient({ datasourceUrl: url.toString() });
-    const [identity] = await first.$queryRaw<{ name: string; dataDir: string }[]>`
-      SELECT current_database() AS name, current_setting('data_directory') AS "dataDir"
-    `;
-    expect(identity).toEqual({
-      name: 'm5_worker_verify',
-      dataDir: process.env.M5_ISOLATED_DATABASE_DIR,
-    });
-    second = new PrismaClient({ datasourceUrl: url.toString() });
-  });
+    schema = await createM5TestSchema();
+    [first, second] = await Promise.all([schema.connect(), schema.connect()]);
+  }, 30_000);
 
   beforeEach(async () => {
     await first.xrplAnchorAttempt.deleteMany();
@@ -132,7 +115,7 @@ describe.skipIf(!isolatedUrl)('M5 worker with PostgreSQL coordination', () => {
   });
 
   afterAll(async () => {
-    await Promise.all([first?.$disconnect(), second?.$disconnect(), closeXrplConnection()]);
+    await Promise.all([schema?.close(), closeXrplConnection()]);
   });
 
   function cycle(db = first) {
@@ -152,8 +135,11 @@ describe.skipIf(!isolatedUrl)('M5 worker with PostgreSQL coordination', () => {
 
   async function killOwner() {
     const [owner] = await second.$queryRaw<{ stopped: boolean }[]>`
-      SELECT pg_terminate_backend(pid, 5000) AS stopped FROM pg_locks
-      WHERE locktype = 'advisory' AND granted AND classid = 1295337552::oid AND objid = 1::oid AND objsubid = 2
+      SELECT pg_terminate_backend(locks.pid, 5000) AS stopped
+      FROM pg_locks AS locks JOIN pg_stat_activity AS activity ON activity.pid = locks.pid
+      WHERE locks.locktype = 'advisory' AND locks.granted
+        AND locks.classid = 1295337552::oid AND locks.objid = 1::oid AND locks.objsubid = 2
+        AND activity.datname = current_database() AND activity.application_name = ${schema.applicationName}
     `;
     expect(owner?.stopped).toBe(true);
   }

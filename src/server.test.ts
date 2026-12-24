@@ -87,6 +87,11 @@ describe('backend XRPL worker lifecycle', () => {
     };
     mock.worker.mock.calls[0][1].onWarning(warning);
     expect(console.warn).toHaveBeenCalledExactlyOnceWith(JSON.stringify(warning));
+    for (const category of ['database_unavailable', 'prepare_unavailable']) {
+      const failure = { event: 'xrpl_anchor_worker_unavailable', category, retryInMs: 5_000 };
+      mock.worker.mock.calls[0][1].onWarning(failure);
+      expect(console.warn).toHaveBeenLastCalledWith(JSON.stringify(failure));
+    }
   });
 
   it.each([
@@ -175,9 +180,30 @@ describe('backend XRPL worker lifecycle', () => {
     expect(mock.process.exitCode).toBeUndefined();
   });
 
-  it('cleans up after HTTP startup fails and sets a failure exit status', async () => {
+  it.each([
+    {
+      code: 'EADDRINUSE',
+      safeCode: 'EADDRINUSE',
+      message: 'The listening address is already in use',
+    },
+    { code: undefined, safeCode: 'UNKNOWN', message: 'An unexpected HTTP server error occurred' },
+    {
+      code: 'private/socket/path',
+      safeCode: 'UNKNOWN',
+      message: 'An unexpected HTTP server error occurred',
+    },
+  ])('logs safe HTTP startup diagnostics and cleans up ($safeCode)', async (fixture) => {
     await import('./server.js');
-    server.emit('error', new Error('listen failed'));
+    server.emit(
+      'error',
+      Object.assign(new Error('listen failed: /private/socket/path or credential'), {
+        code: fixture.code,
+      }),
+    );
+    expect(console.error).toHaveBeenCalledExactlyOnceWith('PlantTrust HTTP server error', {
+      code: fixture.safeCode,
+      message: fixture.message,
+    });
     await vi.waitFor(() => expect(mock.disconnect).toHaveBeenCalledTimes(1));
     expect(mock.worker).not.toHaveBeenCalled();
     expect(mock.process.exitCode).toBe(1);

@@ -74,6 +74,73 @@ it('backs off repeated database failures up to a two-minute cap', async () => {
   await worker.stop();
 });
 
+it('warns immediately per failure category, throttles repeats, and excludes raw errors', async () => {
+  vi.useFakeTimers();
+  const connectionError = new Error('postgresql://test-user:private-password@test-host/db');
+  const prepareError = new Error('wss://private-host/ with seed s-fixture and blob AABB');
+  let databaseDown = true;
+  const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
+    xrplAnchorAttempt: { findFirst: vi.fn().mockResolvedValue(null) },
+    auditTrail: { findFirst: vi.fn().mockResolvedValue({ id: 'audit-id', hash: 'a'.repeat(64) }) },
+  };
+  const db = {
+    $transaction: async (run: (client: typeof tx) => unknown) => {
+      if (databaseDown) throw connectionError;
+      return run(tx);
+    },
+  } as unknown as Pick<PrismaClient, '$transaction'>;
+  const rpc = { ...xrpl, prepareAnchorTx: vi.fn().mockRejectedValue(prepareError) };
+  const onWarning = vi.fn().mockImplementationOnce(() => {
+    throw new Error('warning sink failed');
+  });
+  const worker = createAnchorWorker(db, { xrpl: rpc, configured: true, onWarning });
+
+  try {
+    worker.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onWarning).toHaveBeenCalledExactlyOnceWith({
+      event: 'xrpl_anchor_worker_unavailable',
+      category: 'database_unavailable',
+      retryInMs: 5_000,
+    });
+
+    databaseDown = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onWarning).toHaveBeenCalledTimes(2);
+    expect(onWarning).toHaveBeenLastCalledWith({
+      event: 'xrpl_anchor_worker_unavailable',
+      category: 'prepare_unavailable',
+      retryInMs: 10_000,
+    });
+
+    await vi.advanceTimersByTimeAsync(270_000);
+    expect(onWarning).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(onWarning).toHaveBeenCalledTimes(3);
+    expect(onWarning).toHaveBeenLastCalledWith({
+      event: 'xrpl_anchor_worker_unavailable',
+      category: 'prepare_unavailable',
+      retryInMs: 120_000,
+    });
+
+    databaseDown = true;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(onWarning).toHaveBeenCalledTimes(4);
+    expect(onWarning).toHaveBeenLastCalledWith({
+      event: 'xrpl_anchor_worker_unavailable',
+      category: 'database_unavailable',
+      retryInMs: 120_000,
+    });
+    const logs = JSON.stringify(onWarning.mock.calls);
+    for (const value of ['private-password', 'private-host', 's-fixture', 'AABB']) {
+      expect(logs).not.toContain(value);
+    }
+  } finally {
+    await worker.stop();
+  }
+});
+
 it('warns after five minutes, rate-limits repeats, and projects only safe fields', () => {
   const warn = vi.fn();
   let now = 299_999;

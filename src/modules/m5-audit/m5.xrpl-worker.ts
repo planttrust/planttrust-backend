@@ -21,6 +21,7 @@ const RETRY_MAX_MS = 120_000;
 const TERMINAL_RETRY_MS = 30_000;
 const UNRESOLVED_WARNING_AGE_MS = 300_000;
 const UNRESOLVED_WARNING_INTERVAL_MS = 300_000;
+const FAILURE_WARNING_INTERVAL_MS = 300_000;
 const anchorsHoldingAudit = [...unresolvedStates, 'validated_success'] as const;
 
 type WorkerXrpl = Pick<XrplClient, 'prepareAnchorTx' | 'submitPrepared' | 'resolveOutcome'>;
@@ -54,6 +55,12 @@ export interface UnresolvedAnchorWarning {
   nextActionAt: string;
   retryInMs: number;
 }
+
+type WorkerFailure = Extract<AnchorCycleResult, 'database_unavailable' | 'prepare_unavailable'>;
+
+type AnchorWorkerWarning =
+  | UnresolvedAnchorWarning
+  | { event: 'xrpl_anchor_worker_unavailable'; category: WorkerFailure; retryInMs: number };
 
 interface CycleOptions {
   db: Pick<PrismaClient, '$transaction'>;
@@ -258,11 +265,17 @@ export function createAnchorWorker(
     configured?: boolean;
     close?: () => Promise<void>;
     onCycle?: (result: AnchorCycleResult) => void;
-    onWarning?: (warning: UnresolvedAnchorWarning) => void;
+    onWarning?: (warning: AnchorWorkerWarning) => void;
   } = {},
 ) {
-  const { xrpl = xrplClient, configured = Boolean(env.XRPL_WALLET_SEED), onCycle } = options;
-  const onUnresolved = options.onWarning && createUnresolvedWarningReporter(options.onWarning);
+  const {
+    xrpl = xrplClient,
+    configured = Boolean(env.XRPL_WALLET_SEED),
+    onCycle,
+    onWarning,
+  } = options;
+  const onUnresolved = onWarning && createUnresolvedWarningReporter(onWarning);
+  const lastFailureWarning = new Map<WorkerFailure, number>();
   const close = options.close ?? (options.xrpl ? undefined : closeXrplConnection);
   let running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -285,6 +298,21 @@ export function createAnchorWorker(
       const unavailable = result === 'prepare_unavailable' || result === 'database_unavailable';
       failureDelay = unavailable ? retryDelay(failureDelay) : 0;
       timer = setTimeout(tick, result === 'prepared' ? 0 : failureDelay || POLL_MS);
+      if (unavailable && onWarning) {
+        const now = Date.now();
+        if (now - (lastFailureWarning.get(result) ?? -Infinity) >= FAILURE_WARNING_INTERVAL_MS) {
+          lastFailureWarning.set(result, now);
+          try {
+            onWarning({
+              event: 'xrpl_anchor_worker_unavailable',
+              category: result,
+              retryInMs: failureDelay,
+            });
+          } catch {
+            // Observers cannot interrupt worker scheduling.
+          }
+        }
+      }
     });
   }
 

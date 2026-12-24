@@ -69,6 +69,20 @@ A validated lookup from either endpoint must match the hash, account, AccountSet
 
 The server logs a structured warning after an unresolved attempt has been open for five minutes and at most once every five minutes per worker process. The threshold allows ordinary retries to settle, and the cooldown caps noise during an extended outage. The warning is emitted after a retry update commits and contains the attempt ID, state, age, sanitized category, last reconciliation source, and next retry time and delay. A restart resets the process-local cooldown. The retry schedule and age still come from the persisted attempt.
 
+The worker also logs a structured warning on the first `database_unavailable` or
+`prepare_unavailable` cycle. Each category has its own five-minute cooldown per process.
+Warnings include only the category and the scheduled retry delay, with no raw errors or
+connection details.
+
+## Integration tests
+
+The normal `npm test` command runs both M5 integration suites on the same
+`planttrust_test` database used by CI. Each suite creates and drops a private schema,
+so the test role needs permission to create schemas. The worker suite scopes session
+termination to the tagged connections for its own schema. The persistence suite applies
+the M5 Sprint 1 and Sprint 2 SQL around the baseline fixture to verify data preservation.
+No separate PostgreSQL instance or M5 environment flags are required.
+
 ## Expiry evidence
 
 A lookup supplies the exact transaction hash and the stored inclusive ledger bounds. Expiry requires a verified Testnet server to report a validated ledger beyond LastLedgerSequence, and the correlated Rippled error must report `txnNotFound` with `searched_all: true` and echo the exact lookup. Persistence checks the evidence against both stored bounds. Unverified expiry assertions, timeouts, missing or incomplete coverage, and malformed replies leave the attempt reserved. An endpoint missing the required ledger history can therefore block this queue until authoritative evidence becomes available. [XRPL transaction lookup](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/transaction-methods/tx) [Reliable transaction submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission)
