@@ -876,6 +876,51 @@
               }
             }
           ]
+        },
+        {
+          "name": "Check photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "projectId",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "photo",
+                  "type": "file",
+                  "src": "postman/sample-photo-inside.jpg"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/geofencing/photos/check",
+            "description": "Company only, and only for the company that owns the project: log in as the demo company first (M1 Users → Login), then send \"Register project\" so projectId is set. Uploads a geotagged JPEG (form-data: projectId and photo). The server reads the GPS position, time taken and device from the EXIF data and checks the position against the project land. The sample file postman/sample-photo-inside.jpg is tagged inside the sample project's land: expects { hasGps: true, inside: true, takenAt, device, photoHash }. If Postman cannot find the file, re-select it in the photo field. A photo with no GPS gives hasGps false and inside null. See contracts/m4-geofencing.md."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('photo is inside the land', () => {",
+                  "  pm.expect(body.hasGps).to.equal(true);",
+                  "  pm.expect(body.inside).to.equal(true);",
+                  "});",
+                  "pm.test('reads time taken and device', () => {",
+                  "  pm.expect(body.takenAt).to.be.a('string');",
+                  "  pm.expect(body.device).to.be.a('string');",
+                  "});",
+                  "pm.test('returns the photo hash', () => pm.expect(body.photoHash).to.match(/^[0-9a-f]{64}$/));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
