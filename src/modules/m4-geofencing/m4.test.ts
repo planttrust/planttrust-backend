@@ -125,6 +125,24 @@ describe('m4-geofencing', () => {
       expect((await register(tokenA, { ...validBody, title: undefined })).status).toBe(400);
     });
 
+    it('refuses land under 0.5 ha or over 5,000 ha (400)', async () => {
+      // A square with sides of `size` degrees: 0.0005° is about 0.3 ha, 0.1° about 12,000 ha.
+      const square = (size: number) => [
+        { lat: 7.29, lng: 80.63 },
+        { lat: 7.29, lng: 80.63 + size },
+        { lat: 7.29 + size, lng: 80.63 + size },
+        { lat: 7.29 + size, lng: 80.63 },
+        { lat: 7.29, lng: 80.63 },
+      ];
+      const small = await register(tokenA, { ...validBody, boundary: square(0.0005) });
+      expect(small.status).toBe(400);
+      expect(JSON.stringify(small.body.error)).toContain('at least 0.5 hectares');
+
+      const large = await register(tokenA, { ...validBody, boundary: square(0.1) });
+      expect(large.status).toBe(400);
+      expect(JSON.stringify(large.body.error)).toContain('at most 5000 hectares');
+    });
+
     it('saves the project and its land, and anchors PROJECT_REGISTERED with hashes only', async () => {
       const anchor = vi.spyOn(auditService, 'anchor');
       const res = await register(tokenA);
@@ -401,14 +419,14 @@ describe('m4-geofencing', () => {
       expect(res.body.photoHash).toMatch(/^[0-9a-f]{64}$/);
     });
 
-    it("returns 403 for another company's project", async () => {
+    it("returns 404 for another company's project", async () => {
       const { body: project } = await register(tokenA, { ...validBody, title: 'Not yours' });
       const res = await checkPhotoRequest(
         tokenB,
         project.id,
         jpeg(buildJpeg({ lat: 7.295, lng: 80.635 })),
       );
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(404);
     });
 
     it('returns 404 for an unknown project', async () => {
@@ -421,6 +439,16 @@ describe('m4-geofencing', () => {
       expect((await checkPhotoRequest(tokenA, project.id)).status).toBe(400);
       const text = { data: Buffer.from('hello'), filename: 'a.txt', contentType: 'text/plain' };
       expect((await checkPhotoRequest(tokenA, project.id, text)).status).toBe(400);
+    });
+
+    it('accepts JPEG only: PNG and PDF are refused (400)', async () => {
+      const { body: project } = await register(tokenA, { ...validBody, title: 'JPEG only' });
+      for (const contentType of ['image/png', 'application/pdf']) {
+        const file = { data: Buffer.from('not a jpeg'), filename: 'site', contentType };
+        const res = await checkPhotoRequest(tokenA, project.id, file);
+        expect(res.status).toBe(400);
+        expect(res.body.error.message).toBe('The photo must be a JPEG');
+      }
     });
 
     it('needs a login (401) and the company role (403)', async () => {

@@ -1,6 +1,6 @@
 # Contract: m4-geofencing
 
-**Owner:** Yasuri · **Last updated:** 2026-12-22
+**Owner:** Yasuri · **Last updated:** 2026-12-24
 
 ## Exported functions (for other modules)
 
@@ -119,7 +119,9 @@ interface RegisterProjectInput {
 
 - every point has a valid `lat` (-90 … 90) and `lng` (-180 … 180);
 - the ring is **closed**: the last point equals the first;
-- at least **3 distinct points** (so at least 4 entries including the closing point).
+- at least **3 distinct points** (so at least 4 entries including the closing point);
+- an area of at least **0.5 ha** and at most **5,000 ha** (`MIN_AREA_HECTARES` and
+  `MAX_AREA_HECTARES`). The warning for 1,000 to 5,000 ha is shown only by the form.
 
 What happens:
 
@@ -190,13 +192,13 @@ interface ProjectDetail extends ProjectSummary {
 ### `POST /photos/check`: is a geotagged photo taken inside a project's land?
 
 - `multipart/form-data` with two fields: `projectId` (text) and `photo` (the file).
-- The file goes through the shared upload helper: JPEG, PNG or PDF, at most 10 MB. Only a JPEG can
-  carry a GPS position here; other types are accepted but report `hasGps: false`.
+- The photo must be a **JPEG** of at most 10 MB. Other file types are refused with `400`.
 - The server reads the GPS position, the time the photo was taken and the camera from the photo's
   EXIF data, and runs the same point-in-polygon test as `POST /check` (a point on the edge counts
   as inside). Nothing is saved yet: Sprint 3
   progress reports will store the result.
-- Only the company that owns the project can check photos for it.
+- Only the company that owns the project can check photos for it. Another company's project is
+  answered with `404`, the same as an unknown one.
 
 ```ts
 interface PhotoCheckResult {
@@ -218,8 +220,8 @@ the photo has no GPS position.
 - `200 PhotoCheckResult`. A photo without a GPS position is not an error: `hasGps: false`,
   `inside: null`, so the client can ask for a different photo.
 - `400` when `projectId` or the `photo` file is missing, or the file type is not allowed;
-  `401` without a login; `403` for a non-company role or another company's project;
-  `404` if the project doesn't exist.
+  `401` without a login; `403` for a non-company role;
+  `404` if the project doesn't exist or belongs to another company.
 
 `photoHash` is what Sprint 3 will send to M5 in `PROGRESS_REPORT.photoHashes`.
 
@@ -274,3 +276,5 @@ are JSON without ids and reports have one `photoUrl`, so a Sprint 3 migration wi
   time taken and device from a JPEG's EXIF data and tests the position against the project
   boundary. Migration `m4_photo_metadata` adds nullable `photoHash`, `photoTakenAt` and
   `photoDevice` to `progress_reports`.
+- 2026-12-24: `POST /projects` refuses land under 0.5 ha or over 5,000 ha. `POST /photos/check`
+  accepts JPEG only, and answers `404` (not `403`) for another company's project.

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../../shared/auth';
 import { badRequest, unauthorized } from '../../shared/errors';
 import { upload } from '../../shared/upload';
-import { validateBoundary } from './m4.geometry';
+import { areaLimitProblem, validateBoundary } from './m4.geometry';
 import { checkLocation, checkPhoto, listCompanyProjects, registerProject } from './m4.service';
 
 export const SRI_LANKA_DISTRICTS = [
@@ -44,7 +44,11 @@ const boundary = z
   .array(latLng)
   .max(500, 'The boundary can have at most 500 points')
   .superRefine((ring, ctx) => {
-    for (const message of validateBoundary(ring)) ctx.addIssue({ code: 'custom', message });
+    const problems = validateBoundary(ring);
+    // The area only means something for a well-formed boundary.
+    const sizeProblem = problems.length === 0 ? areaLimitProblem(ring) : null;
+    if (sizeProblem) problems.push(sizeProblem);
+    for (const message of problems) ctx.addIssue({ code: 'custom', message });
   });
 
 const registerProjectBody = z.object({
@@ -124,7 +128,7 @@ m4Router.get('/projects/mine', requireAuth, requireRole('company'), async (req, 
   res.json(await listCompanyProjects(req.user.id));
 });
 
-// multipart/form-data: `photo` (JPEG with GPS EXIF) and `projectId`.
+// multipart/form-data: `photo` (JPEG only, with GPS EXIF) and `projectId`.
 m4Router.post(
   '/photos/check',
   requireAuth,
@@ -134,6 +138,7 @@ m4Router.post(
     if (!req.user) throw unauthorized();
     const { projectId } = photoCheckBody.parse(req.body);
     if (!req.file) throw badRequest('A photo file is required (field "photo")');
+    if (req.file.mimetype !== 'image/jpeg') throw badRequest('The photo must be a JPEG');
     res.json(await checkPhoto(req.user.id, projectId, req.file.buffer));
   },
 );

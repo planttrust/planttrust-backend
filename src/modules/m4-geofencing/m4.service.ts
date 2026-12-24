@@ -293,8 +293,10 @@ export async function checkPhoto(
     where: { id: projectId },
     select: { companyId: true, polygon: true },
   });
-  if (!project?.polygon) throw notFoundError('Project not found');
-  if (project.companyId !== companyId) throw forbidden('This is not your project');
+  // Another company's project is reported as missing, so its existence is not revealed.
+  if (!project?.polygon || project.companyId !== companyId) {
+    throw notFoundError('Project not found');
+  }
 
   const photoHash = createHash('sha256').update(photo).digest('hex');
   const { gps, takenAt, device } = readPhotoMetadata(photo);

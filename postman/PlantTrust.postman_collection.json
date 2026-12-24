@@ -610,7 +610,7 @@
                 {
                   "key": "photo",
                   "type": "file",
-                  "src": "sample-photo-inside.jpg"
+                  "src": "postman/sample-photo-inside.jpg"
                 }
               ]
             },
