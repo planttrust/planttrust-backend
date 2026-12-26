@@ -127,8 +127,8 @@ if (!investor) throw forbidden('Investor is not verified');
 | -------------- | ----------------------------------- |
 | Week 0 (setup) | 18 – 22 Nov                         |
 | Sprint 1       | 23 Nov – 6 Dec                      |
-| Sprint 2       | 7 – 20 Dec                          |
-| Sprint 3       | 21 Dec – 3 Jan                      |
+| Sprint 2       | 7 – 27 Dec (extended one week)      |
+| Sprint 3       | 28 Dec – 3 Jan (one week)           |
 | Sprint 4       | 4 – 17 Jan                          |
 | Sprint 5       | 18 – 31 Jan (feature freeze 28 Jan) |
 
