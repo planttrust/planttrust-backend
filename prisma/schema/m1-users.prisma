@@ -18,6 +18,7 @@ enum UserStatus {
 
 enum KycStatus {
   pending
+  changes_required // the admin asked the company to fix or add something (set in Sprint 3)
   approved
   rejected
 }
@@ -36,7 +37,9 @@ model User {
   investor  Investor?
   company   Company?
   admin     Admin?
-  documents CompanyDocument[]
+  documents      CompanyDocument[]
+  passwordResets     PasswordReset[]
+  emailVerifications EmailVerification[]
 
   @@map("users")
 }
@@ -108,4 +111,33 @@ model CompanyDocument {
 
   @@unique([userId, fileHash]) // the same company can't upload the same file twice
   @@map("company_documents")
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique // SHA-256 of the token; the token itself is only in the email
+  expiresAt DateTime // 30 minutes after it was made
+  usedAt    DateTime? // set when the link is used; a used link never works again
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+model EmailVerification {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String // HMAC of the code, never the code
+  expiresAt DateTime // 10 minutes after it was made
+  attempts  Int       @default(0) // wrong tries; 5 = the code stops working
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verifications")
 }

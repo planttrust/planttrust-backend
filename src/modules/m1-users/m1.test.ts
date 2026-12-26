@@ -165,7 +165,12 @@ describe('m1-users', () => {
 
       const me = await agent.get('/api/users/me');
       expect(me.status).toBe(200);
-      expect(me.body).toEqual({ id: userId, role: 'investor', name: 'Test Investor' });
+      expect(me.body).toEqual({
+        id: userId,
+        role: 'investor',
+        name: 'Test Investor',
+        emailVerified: false,
+      });
     });
 
     it('gives the same 401 for a wrong password and an unknown email', async () => {
@@ -211,6 +216,52 @@ describe('m1-users', () => {
 
       const me = await agent.get('/api/users/me');
       expect(me.status).toBe(401);
+    });
+  });
+
+  describe('GET /me application status', () => {
+    const statusCompany = (who: string) => ({
+      ...companyBody,
+      email: emailFor(who),
+      company: {
+        ...companyBody.company,
+        registrationNumber: `PV-STATUS-${run}-${who}`,
+        contactEmail: emailFor(`${who}-contact`),
+      },
+    });
+
+    it('a new company sees its application as pending', async () => {
+      const agent = request.agent(app);
+      const body = statusCompany('status-new');
+      const reg = await agent.post('/api/users/register').send(body);
+      expect(reg.status).toBe(201);
+
+      const me = await agent.get('/api/users/me');
+      expect(me.status).toBe(200);
+      expect(me.body).toEqual({
+        id: reg.body.id,
+        role: 'company',
+        name: 'Test Rep',
+        emailVerified: false,
+        company: {
+          companyName: 'Test Estates (Pvt) Ltd',
+          registrationNumber: body.company.registrationNumber,
+          applicationStatus: 'pending',
+        },
+      });
+    });
+
+    it('shows changes_required once an admin asks for changes', async () => {
+      const agent = request.agent(app);
+      const reg = await agent.post('/api/users/register').send(statusCompany('status-changes'));
+      // Admins set this in Sprint 3; until then the test sets it directly.
+      await prisma.company.update({
+        where: { userId: reg.body.id },
+        data: { kycStatus: 'changes_required' },
+      });
+
+      const me = await agent.get('/api/users/me');
+      expect(me.body.company.applicationStatus).toBe('changes_required');
     });
   });
 
