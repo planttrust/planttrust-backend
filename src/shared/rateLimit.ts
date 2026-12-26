@@ -26,6 +26,7 @@ export function createRateLimiters() {
       'Too many sign-ups from this network, please try again later',
     ),
     password: limiter(15 * MINUTE, 5, 'Too many password reset requests, please try again later'),
+    verifyEmail: limiter(15 * MINUTE, 10, 'Too many verification requests, please try again later'),
     chat: limiter(MINUTE, 20, 'Too many messages, please slow down'),
   };
 }

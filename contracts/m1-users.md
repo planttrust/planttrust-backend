@@ -58,18 +58,20 @@ The browser never sees the login token. M1's routes manage it as a cookie:
 
 Base path: `/api/users`
 
-| Method | Path               | Auth / role   | Request body                      | Response                          |
-| ------ | ------------------ | ------------- | --------------------------------- | --------------------------------- |
-| GET    | `/health`          | none          | –                                 | `{ module, status }`              |
-| POST   | `/register`        | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
-| POST   | `/login`           | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
-| POST   | `/logout`          | none          | –                                 | `204`                             |
-| POST   | `/password/forgot` | none          | `{ email }`                       | `204`                             |
-| POST   | `/password/reset`  | none          | `{ token, newPassword }`          | `204`                             |
-| GET    | `/me`              | `requireAuth` | –                                 | `MeResult`                        |
-| POST   | `/documents`       | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
-| GET    | `/documents`       | company       | –                                 | `DocumentView[]`                  |
-| GET    | `/documents/:id`   | company       | –                                 | `DocumentDetail`                  |
+| Method | Path                 | Auth / role   | Request body                      | Response                          |
+| ------ | -------------------- | ------------- | --------------------------------- | --------------------------------- |
+| GET    | `/health`            | none          | –                                 | `{ module, status }`              |
+| POST   | `/register`          | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
+| POST   | `/login`             | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
+| POST   | `/logout`            | none          | –                                 | `204`                             |
+| POST   | `/password/forgot`   | none          | `{ email }`                       | `204`                             |
+| POST   | `/password/reset`    | none          | `{ token, newPassword }`          | `204`                             |
+| POST   | `/verify-email/send` | `requireAuth` | –                                 | `204`                             |
+| POST   | `/verify-email`      | `requireAuth` | `{ code }`                        | `204`                             |
+| GET    | `/me`                | `requireAuth` | –                                 | `MeResult`                        |
+| POST   | `/documents`         | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
+| GET    | `/documents`         | company       | –                                 | `DocumentView[]`                  |
+| GET    | `/documents/:id`     | company       | –                                 | `DocumentDetail`                  |
 
 ```ts
 interface RegisterInput {
@@ -121,6 +123,7 @@ interface MeResult {
   id: string;
   role: 'investor' | 'company' | 'admin' | 'regulator';
   name: string;
+  emailVerified: boolean; // false until the 6-digit email code is entered
   company?: {
     // only for company accounts
     companyName: string;
@@ -210,6 +213,28 @@ Files are stored under `UPLOAD_DIR` (default `uploads/`) with random names; the 
 Emails are sent with `src/shared/email.ts`. Without `SMTP_URL` (local development) they are only printed
 in the backend terminal, so the reset link can be copied from there.
 
+### Email verification (Sprint 2)
+
+The frontend shows a "Verify your email" screen after sign-up while `/me` says `emailVerified: false`.
+The demo accounts are already verified.
+
+**`POST /verify-email/send`** (logged in): emails a new 6-digit code, valid for 10 minutes. Also used for
+"Resend code". A new code cancels the earlier one.
+
+- `409 CONFLICT` `"Your email is already verified."`
+- `429` `"Please wait a minute before asking for another code."` (one code per minute per account)
+
+**`POST /verify-email`** (logged in) `{ code }`: sets `users.emailVerifiedAt`.
+
+- `400 VALIDATION_ERROR`: not 6 digits.
+- `400 BAD_REQUEST` `"That code is not right. N tries left."`, or `"This code has expired. Ask for a new one."`
+  (also when no code was sent).
+- `429` `"Too many wrong codes. Ask for a new one."`: after 5 wrong tries the code stops working.
+- `409 CONFLICT`: already verified.
+
+Both routes: `401` when not logged in; `429` after 10 requests to `/verify-email*` from one IP in 15 minutes.
+For now an unverified email blocks nothing in the backend; from Sprint 3 `getVerified` can require it.
+
 ### Errors
 
 All errors use the shared shape `{ error: { code, message, details? } }`.
@@ -217,7 +242,6 @@ The per-IP limits live in `src/shared/rateLimit.ts` and are off in tests.
 
 ### Planned
 
-- Sprint 2: email verification (`POST /verify-email/send`, `POST /verify-email`).
 - Sprint 3: `POST /admin/review/:docId`; staff invitations (`POST /admin/invitations`, `POST /staff/activate`).
 - Sprint 4: `GET /certificates/:id/verify` (public).
 
@@ -227,21 +251,22 @@ Until staff invitations exist, admin and regulator accounts come from the seed.
 
 Defined in `prisma/schema/m1-users.prisma`. Other modules never read them directly.
 
-| Model             | Table               | Notes                                                                                              |
-| ----------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
-| `User`            | `users`             | every account: email (unique), bcrypt hash, name, role, status                                     |
-| `Investor`        | `investors`         | one per investor user: `kycStatus`                                                                 |
-| `Company`         | `companies`         | one per company user: name, registration number (unique), contact email                            |
-| `Admin`           | `admins`            | one per admin user (review queue from Sprint 3)                                                    |
-| `CompanyDocument` | `company_documents` | uploaded documents: type, file hash, storage path, status, read text; one row per file per company |
-| `PasswordReset`   | `password_resets`   | reset links: SHA-256 of the token (never the token), expiry, when used                             |
+| Model               | Table                 | Notes                                                                                              |
+| ------------------- | --------------------- | -------------------------------------------------------------------------------------------------- |
+| `User`              | `users`               | every account: email (unique), bcrypt hash, name, role, status                                     |
+| `Investor`          | `investors`           | one per investor user: `kycStatus`                                                                 |
+| `Company`           | `companies`           | one per company user: name, registration number (unique), contact email                            |
+| `Admin`             | `admins`              | one per admin user (review queue from Sprint 3)                                                    |
+| `CompanyDocument`   | `company_documents`   | uploaded documents: type, file hash, storage path, status, read text; one row per file per company |
+| `EmailVerification` | `email_verifications` | 6-digit codes: HMAC of the code (never the code), expiry, wrong tries, when used                   |
+| `PasswordReset`     | `password_resets`     | reset links: SHA-256 of the token (never the token), expiry, when used                             |
 
 Enums: `UserRole` (`investor`, `company`, `admin`, `regulator`), `UserStatus` (`active`, `suspended`),
 `KycStatus` (`pending`, `changes_required`, `approved`, `rejected`), `CompanyDocumentType` (`BUSINESS_REGISTRATION`, `LAND_DEED`,
 `OTHER`), `DocumentStatus` (`processing`, `read`, `needs_review`, `failed`).
 
-`users.emailVerifiedAt` stays empty until email verification in Sprint 2. Regulators have no profile table.
-Planned tables: `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3),
+`users.emailVerifiedAt` is set by email verification. Regulators have no profile table.
+Planned tables: `staff_invitations` (Sprint 3),
 `certificates` (Sprint 4).
 
 ## Roles
@@ -264,3 +289,5 @@ Planned tables: `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3)
   `changes_required`.
 - 2026-12-22: `POST /password/forgot` and `POST /password/reset`, the `password_resets` table, the shared
   email sender and its 5-per-15-minutes limit.
+- 2026-12-22: email verification (`POST /verify-email/send`, `POST /verify-email`), the
+  `email_verifications` table, and `emailVerified` on `GET /me`.

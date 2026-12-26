@@ -14,6 +14,7 @@ import { getMe, loginAccount, registerAccount } from './m1.accounts';
 import { isCommonPassword } from './commonPasswords';
 import { getDocument, listDocuments, uploadDocument } from './m1.documents';
 import { requestPasswordReset, resetPassword } from './m1.passwords';
+import { sendVerificationCode, verifyEmail } from './m1.verification';
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const name = z.string().trim().min(2).max(100);
@@ -60,6 +61,13 @@ const roleField = z.object({ role: z.string() });
 const forgotBody = z.object({ email });
 // Same password rules as sign-up.
 const resetBody = z.object({ token: z.string().min(20).max(200), newPassword });
+
+const verifyBody = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit code'),
+});
 
 const documentId = z.string().min(1).max(100);
 
@@ -115,6 +123,21 @@ m1Router.post('/password/forgot', async (req, res) => {
 m1Router.post('/password/reset', async (req, res) => {
   const { token, newPassword } = resetBody.parse(req.body);
   await resetPassword(token, newPassword);
+  res.status(204).end();
+});
+
+/** Emails a new 6-digit code to the logged-in user (also "Resend code"). */
+m1Router.post('/verify-email/send', requireAuth, async (req, res) => {
+  if (!req.user) throw unauthorized();
+  await sendVerificationCode(req.user.id);
+  res.status(204).end();
+});
+
+/** Checks the code and marks the email verified. */
+m1Router.post('/verify-email', requireAuth, async (req, res) => {
+  if (!req.user) throw unauthorized();
+  const { code } = verifyBody.parse(req.body);
+  await verifyEmail(req.user.id, code);
   res.status(204).end();
 });
 
