@@ -3,13 +3,16 @@ import { z } from 'zod';
 import {
   clearSessionCookie,
   requireAuth,
+  requireRole,
   ROLES,
   setSessionCookie,
   signToken,
 } from '../../shared/auth';
-import { forbidden, unauthorized } from '../../shared/errors';
+import { badRequest, forbidden, unauthorized } from '../../shared/errors';
+import { upload } from '../../shared/upload';
 import { loginAccount, registerAccount } from './m1.accounts';
 import { isCommonPassword } from './commonPasswords';
+import { getDocument, listDocuments, uploadDocument } from './m1.documents';
 import { userService } from './m1.service';
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -54,6 +57,12 @@ const registerBody = z.discriminatedUnion('role', [
 
 const roleField = z.object({ role: z.string() });
 
+const documentId = z.string().min(1).max(100);
+
+const documentBody = z.object({
+  documentType: z.enum(['BUSINESS_REGISTRATION', 'LAND_DEED', 'OTHER']),
+});
+
 const loginBody = z.object({
   email,
   password: z.string().min(1).max(72),
@@ -95,4 +104,27 @@ m1Router.get('/me', requireAuth, async (req, res) => {
   const user = req.user ? await userService.getById(req.user.id) : null;
   if (!user) throw unauthorized();
   res.json({ id: user.id, role: user.role, name: user.name });
+});
+
+// Company documents (Sprint 2). Companies only; admins get a review queue in Sprint 3.
+const companyOnly = [requireAuth, requireRole('company')];
+
+/** Upload one file in the "file" field. 202: saved and anchored, still being read. */
+m1Router.post('/documents', ...companyOnly, upload.single('file'), async (req, res) => {
+  if (!req.user) throw unauthorized();
+  if (!req.file) throw badRequest('Attach a file in the "file" field.');
+  const { documentType } = documentBody.parse(req.body);
+  res.status(202).json(await uploadDocument(req.user.id, documentType, req.file));
+});
+
+/** The company's own documents, newest first. */
+m1Router.get('/documents', ...companyOnly, async (req, res) => {
+  if (!req.user) throw unauthorized();
+  res.json(await listDocuments(req.user.id));
+});
+
+/** One document with the text that was read. Another company's document gives 404. */
+m1Router.get('/documents/:id', ...companyOnly, async (req, res) => {
+  if (!req.user) throw unauthorized();
+  res.json(await getDocument(req.user.id, documentId.parse(req.params.id)));
 });

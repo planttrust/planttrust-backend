@@ -1,6 +1,6 @@
 # Contract: m1-users
 
-**Owner:** Nimsara · **Last updated:** 2026-12-10
+**Owner:** Nimsara · **Last updated:** 2026-12-22
 
 ## User ids in other modules
 
@@ -58,13 +58,16 @@ The browser never sees the login token. M1's routes manage it as a cookie:
 
 Base path: `/api/users`
 
-| Method | Path        | Auth / role   | Request body    | Response                          |
-| ------ | ----------- | ------------- | --------------- | --------------------------------- |
-| GET    | `/health`   | none          | –               | `{ module, status }`              |
-| POST   | `/register` | none          | `RegisterInput` | `201 { id, role, name }` + cookie |
-| POST   | `/login`    | none          | `LoginInput`    | `200 { id, role, name }` + cookie |
-| POST   | `/logout`   | none          | –               | `204`                             |
-| GET    | `/me`       | `requireAuth` | –               | `{ id, role, name }`              |
+| Method | Path             | Auth / role   | Request body                      | Response                          |
+| ------ | ---------------- | ------------- | --------------------------------- | --------------------------------- |
+| GET    | `/health`        | none          | –                                 | `{ module, status }`              |
+| POST   | `/register`      | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
+| POST   | `/login`         | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
+| POST   | `/logout`        | none          | –                                 | `204`                             |
+| GET    | `/me`            | `requireAuth` | –                                 | `{ id, role, name }`              |
+| POST   | `/documents`     | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
+| GET    | `/documents`     | company       | –                                 | `DocumentView[]`                  |
+| GET    | `/documents/:id` | company       | –                                 | `DocumentDetail`                  |
 
 ```ts
 interface RegisterInput {
@@ -112,6 +115,54 @@ interface LoginInput {
 Returns `{ id, role, name }` for the logged-in user, or `401`. The frontend's `AuthProvider` calls it to
 find out who is logged in.
 
+### Company documents (Sprint 2)
+
+A company uploads its business registration, land deed or another supporting document. The backend
+checks it, saves it, anchors its SHA-256 hash with M5 (`DOCUMENT_UPLOADED`, refId = document id) and
+reads its text in the background.
+
+```ts
+type DocumentType = 'BUSINESS_REGISTRATION' | 'LAND_DEED' | 'OTHER';
+type DocumentStatus = 'processing' | 'read' | 'needs_review' | 'failed';
+
+interface DocumentView {
+  id: string;
+  documentType: DocumentType;
+  originalName: string; // the uploaded file name (shown only, never used as a path)
+  mimeType: 'image/jpeg' | 'image/png' | 'application/pdf';
+  sizeBytes: number;
+  fileHash: string; // SHA-256, 64 lowercase hex characters
+  status: DocumentStatus;
+  anchorId: string | null; // M5 audit trail id; null = anchoring failed and is still needed
+  uploadedAt: string; // ISO 8601
+  processedAt: string | null; // when reading finished
+}
+
+interface DocumentDetail extends DocumentView {
+  ocrText: string | null; // the text that was read
+  ocrConfidence: number | null; // 0–100 for images; null for text taken from a PDF
+}
+```
+
+**`POST /documents`** (multipart form: `file` + `documentType`)
+
+- JPEG, PNG or PDF, at most 10 MB. The first bytes of the file must match its type.
+- Answers `202` with `status: "processing"` straight away. Ask `GET /documents/:id` to see the result:
+  - `read`: at least 20 characters of text were found
+  - `needs_review`: little or no text (for example a scanned PDF); a person must check it (admin queue, Sprint 3)
+  - `failed`: the reader crashed
+- Images are read with Tesseract (English). PDFs give the text already inside them; scanned PDFs are read in Sprint 3.
+- `400 BAD_REQUEST`: no file, a type that isn't allowed, or content that doesn't match the type.
+- `400 UPLOAD_ERROR`: over 10 MB. `400 VALIDATION_ERROR`: unknown `documentType`.
+- `401` not logged in, `403` not a company, `409 CONFLICT` `"You have already uploaded this file."`
+
+**`GET /documents`**: the company's own documents, newest first, without `ocrText`.
+
+**`GET /documents/:id`**: one of the company's own documents with `ocrText` and `ocrConfidence`.
+Another company's document, or an unknown id, gives `404`.
+
+Files are stored under `UPLOAD_DIR` (default `uploads/`) with random names; the path is never returned.
+
 ### Errors
 
 All errors use the shared shape `{ error: { code, message, details? } }`.
@@ -119,7 +170,7 @@ The per-IP limits live in `src/shared/rateLimit.ts` and are off in tests.
 
 ### Planned
 
-- Sprint 2: `POST /documents`; email verification (`POST /verify-email/send`, `POST /verify-email`).
+- Sprint 2: email verification (`POST /verify-email/send`, `POST /verify-email`).
 - Sprint 3: `POST /admin/review/:docId`; staff invitations (`POST /admin/invitations`, `POST /staff/activate`).
 - Sprint 4: `GET /certificates/:id/verify` (public).
 
@@ -129,18 +180,20 @@ Until staff invitations exist, admin and regulator accounts come from the seed.
 
 Defined in `prisma/schema/m1-users.prisma`. Other modules never read them directly.
 
-| Model      | Table       | Notes                                                                   |
-| ---------- | ----------- | ----------------------------------------------------------------------- |
-| `User`     | `users`     | every account: email (unique), bcrypt hash, name, role, status          |
-| `Investor` | `investors` | one per investor user: `kycStatus`                                      |
-| `Company`  | `companies` | one per company user: name, registration number (unique), contact email |
-| `Admin`    | `admins`    | one per admin user (review queue from Sprint 3)                         |
+| Model             | Table               | Notes                                                                                              |
+| ----------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
+| `User`            | `users`             | every account: email (unique), bcrypt hash, name, role, status                                     |
+| `Investor`        | `investors`         | one per investor user: `kycStatus`                                                                 |
+| `Company`         | `companies`         | one per company user: name, registration number (unique), contact email                            |
+| `Admin`           | `admins`            | one per admin user (review queue from Sprint 3)                                                    |
+| `CompanyDocument` | `company_documents` | uploaded documents: type, file hash, storage path, status, read text; one row per file per company |
 
 Enums: `UserRole` (`investor`, `company`, `admin`, `regulator`), `UserStatus` (`active`, `suspended`),
-`KycStatus` (`pending`, `approved`, `rejected`).
+`KycStatus` (`pending`, `approved`, `rejected`), `CompanyDocumentType` (`BUSINESS_REGISTRATION`, `LAND_DEED`,
+`OTHER`), `DocumentStatus` (`processing`, `read`, `needs_review`, `failed`).
 
 `users.emailVerifiedAt` stays empty until email verification in Sprint 2. Regulators have no profile table.
-Planned tables: `documents` (Sprint 2), `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3),
+Planned tables: `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3),
 `certificates` (Sprint 4).
 
 ## Roles
@@ -157,3 +210,5 @@ Planned tables: `documents` (Sprint 2), `email_verifications` (Sprint 2), `staff
 - 2026-12-09: `getById` is real; noted the sign-up limits in bytes and lengths, the exact 409 messages,
   the per-IP rate limits (429), and that M4 already calls `getVerified`.
 - 2026-12-10: sign-up refuses common passwords such as `password123` (any capitals) with `400 VALIDATION_ERROR`.
+- 2026-12-22: company documents: `POST /documents`, `GET /documents`, `GET /documents/:id`, the
+  `company_documents` table, background reading (OCR) and `DOCUMENT_UPLOADED` anchoring.
