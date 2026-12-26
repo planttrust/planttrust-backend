@@ -256,7 +256,10 @@ nothing is made up. The first matching row wins:
 
 1. The words of the question are compared with the title and location of M2's listings
    (`listingService.list()`, so only open and funded projects). Common words such as "project",
-   "estate" or "land" don't count.
+   "estate" or "land" don't count, and neither do question words (which, what, how, tell, about,
+   show, details…) or the words the rules above use (open, invest…, available, projects, trust…,
+   escrow, funding, raised, it, this, that). So "Which projects are open?" lists the projects even
+   when a title has "open" in it, and "Open Field Tea" is matched by "field" and "tea".
 2. If no project is named, the last project of this conversation is used. "it", "this" and "that"
    only point back when there is one; otherwise the question goes on to the next rules.
 3. If there is none, or two projects match equally well, the reply asks which project is meant and
@@ -347,3 +350,5 @@ auditService.anchor('SCAM_FLAG', riskFlagId, {
 - 2026-12-22: the three Sprint 2 tools and the `/chat` rules are real.
 - 2026-12-24: "it" / "this" / "that" only point back when the conversation already has a project
   (review of #70). `fundedAmount` is real now that M2's investing is merged.
+- 2026-12-26: question words and the rules' own words don't count when matching a project name
+  (second review of #70).

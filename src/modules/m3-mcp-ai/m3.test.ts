@@ -283,6 +283,25 @@ describe('findNamedProject', () => {
       kind: 'none',
     });
   });
+
+  it("does not count the rules' words or question words as name words", () => {
+    // Every word here is a rule word (open, invest, trust, raised…) or a question word.
+    const titled = [
+      listing({ projectId: pedroId, title: 'Open Field Tea', location: 'Trust Hill' }),
+      listing({ projectId: galleId, title: 'Available Funding Details', location: 'Raised Bay' }),
+    ];
+    expect(findNamedProject('Which projects are open? How much has it raised?', titled)).toEqual({
+      kind: 'none',
+    });
+    expect(findNamedProject('can I trust them, what are the details?', titled)).toEqual({
+      kind: 'none',
+    });
+    // The other words of the title still name it.
+    expect(findNamedProject('tell me about the open field tea', titled)).toEqual({
+      kind: 'one',
+      projectId: pedroId,
+    });
+  });
 });
 
 describe('planReply (Sprint 2 rules)', () => {
@@ -293,6 +312,26 @@ describe('planReply (Sprint 2 rules)', () => {
     'which projects are open for funding?',
   ])('uses list_open_projects for "%s"', (message) => {
     expect(planReply(message, namedListings)).toEqual({ kind: 'tool', tool: 'list_open_projects' });
+  });
+
+  it('lists the open projects for "Which projects are open?" when a title has "open" in it', () => {
+    const withOpenTitle = [
+      ...namedListings,
+      listing({
+        projectId: '4a0e0001-0000-4000-8000-000000000004',
+        title: 'Open Field Tea',
+        location: 'Hatton',
+      }),
+    ];
+    expect(planReply('Which projects are open?', withOpenTitle)).toEqual({
+      kind: 'tool',
+      tool: 'list_open_projects',
+    });
+    expect(planReply('Tell me about Open Field Tea', withOpenTitle)).toEqual({
+      kind: 'tool',
+      tool: 'get_project',
+      projectId: '4a0e0001-0000-4000-8000-000000000004',
+    });
   });
 
   it.each([

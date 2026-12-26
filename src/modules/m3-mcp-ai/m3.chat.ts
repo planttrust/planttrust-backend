@@ -53,10 +53,40 @@ const COMMON_WORDS = new Set([
   'with',
 ]);
 
-/** The words that can name a project: 3+ letters, lower case, without the common words. */
+/** Question words, so "Which projects are open?" names no project. */
+const QUESTION_WORDS = new Set([
+  'which',
+  'what',
+  'how',
+  'much',
+  'tell',
+  'about',
+  'show',
+  'details',
+  'are',
+  'has',
+  'have',
+  'does',
+  'can',
+  'you',
+  'any',
+  'there',
+]);
+
+/** The rules' own words ("open", "trust", "raised"…) are about the question, not a project name. */
+const RULES = [SEVERAL_PROJECTS, TRUST, FUNDING, REFERS_BACK, OPEN_PROJECTS];
+
+function isNameWord(word: string): boolean {
+  return !COMMON_WORDS.has(word) && !QUESTION_WORDS.has(word) && !RULES.some((r) => r.test(word));
+}
+
+/**
+ * The words that can name a project: 3+ letters, lower case, without the common words, question
+ * words and the rules' words. A title like "Open Field Tea" is then matched by "field" and "tea".
+ */
 function nameWords(text: string): Set<string> {
   const words = text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
-  return new Set(words.filter((w) => !COMMON_WORDS.has(w)));
+  return new Set(words.filter(isNameWord));
 }
 
 export type ProjectMatch =
