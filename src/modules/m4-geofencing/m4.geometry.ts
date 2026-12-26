@@ -17,6 +17,10 @@ export interface BoundingBox {
   maxLng: number;
 }
 
+/** Land size accepted when a project is registered. Both limits are allowed values. */
+export const MIN_AREA_HECTARES = 0.5;
+export const MAX_AREA_HECTARES = 5000;
+
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HECTARE = 10_000;
 /** Points closer than this (in degrees, about 1 cm) count as the same point. */
@@ -112,6 +116,18 @@ export function validateBoundary(ring: LatLng[]): string[] {
     problems.push('The boundary has no area (all points are in a line)');
   }
   return problems;
+}
+
+/** Checks the size of a valid boundary. Returns a problem message, or null when it is allowed. */
+export function areaLimitProblem(ring: LatLng[]): string | null {
+  const hectares = areaHectares(ring);
+  if (hectares < MIN_AREA_HECTARES) {
+    return `The land must be at least ${MIN_AREA_HECTARES} hectares`;
+  }
+  if (hectares > MAX_AREA_HECTARES) {
+    return `The land must be at most ${MAX_AREA_HECTARES} hectares`;
+  }
+  return null;
 }
 
 /**

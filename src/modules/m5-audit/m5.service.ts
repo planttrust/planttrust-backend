@@ -40,20 +40,34 @@ interface DashboardSummary {
   companies: TrustIndex[];
 }
 
-export async function getAuditVerification(hash: string) {
-  const record = await prisma.auditTrail.findUnique({
-    where: { hash },
-    select: { hash: true, status: true, txHash: true, ledgerIndex: true, anchoredAt: true },
-  });
-  if (!record) return null;
+const verificationFields = {
+  hash: true,
+  status: true,
+  txHash: true,
+  ledgerIndex: true,
+  anchoredAt: true,
+} as const;
 
+function serializeAuditVerification(record: {
+  hash: string;
+  status: 'pending' | 'anchored';
+  txHash: string | null;
+  ledgerIndex: bigint | null;
+  anchoredAt: Date | null;
+}) {
   return {
-    hash: record.hash,
-    status: record.status,
-    txHash: record.txHash,
+    ...record,
     ledgerIndex: record.ledgerIndex?.toString() ?? null,
     anchoredAt: record.anchoredAt?.toISOString() ?? null,
   };
+}
+
+export async function getAuditVerification(hash: string) {
+  const record = await prisma.auditTrail.findUnique({
+    where: { hash },
+    select: verificationFields,
+  });
+  return record ? serializeAuditVerification(record) : null;
 }
 
 export async function getAuditDashboard(): Promise<DashboardSummary> {
@@ -67,6 +81,20 @@ export async function getAuditDashboard(): Promise<DashboardSummary> {
     pendingAnchors: counts.find(({ status }) => status === 'pending')?._count._all ?? 0,
     companies: [],
   };
+}
+
+export async function getRecentAuditEvents() {
+  const rows = await prisma.auditTrail.findMany({
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 20,
+    select: { ...verificationFields, type: true, createdAt: true },
+  });
+
+  return rows.map(({ createdAt, type, ...record }) => ({
+    ...serializeAuditVerification(record),
+    type,
+    createdAt: createdAt.toISOString(),
+  }));
 }
 
 export const auditService = {

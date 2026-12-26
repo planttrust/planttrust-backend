@@ -492,8 +492,291 @@
               }
             }
           ]
+        },
+        {
+          "name": "Login as investor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{investorEmail}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"{{investorRole}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/login",
+            "description": "Logs in as the seeded demo investor (run npm run db:seed first) so the investment requests below are allowed. Postman keeps the planttrust_session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);",
+                  "pm.test('is an investor', () => pm.expect(pm.response.json().role).to.eql('investor'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create investment for cancellation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{investProjectId}}\",\n  \"amount\": 1000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/marketplace/investments",
+            "description": "Investor only. Creates the investment that \"Cancel investment\" cancels. Before sending, picks an open project with room for LKR 1000 (seeded projects first). Saves cancelInvestmentId. The PENDING reservation lasts 30 minutes."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const amount = 1000; // keep in step with the request body",
+                  "const seeded = [1, 2, 3].map((n) => '4a0e0001-0000-4000-8000-00000000000' + n);",
+                  "pm.collectionVariables.unset('investProjectId');",
+                  "pm.collectionVariables.unset('cancelInvestmentId');",
+                  "pm.sendRequest(pm.variables.replaceIn('{{baseUrl}}/api/marketplace/listings'), (err, res) => {",
+                  "  if (err || res.code !== 200) return console.error('Could not load the listings', err || res.code);",
+                  "  const open = res.json().filter((p) => p.status === 'open' && p.fundingGoal - p.fundedAmount >= amount);",
+                  "  const project = open.find((p) => seeded.includes(p.projectId)) || open[0];",
+                  "  if (project) pm.collectionVariables.set('investProjectId', project.projectId);",
+                  "  else console.error('No open project has enough remaining funding. Run: npm run db:seed');",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('cancelInvestmentId', body.id);",
+                  "pm.test('returns a PENDING investment', () => {",
+                  "  pm.expect(body.id).to.be.a('string');",
+                  "  pm.expect(body.projectId).to.eql(pm.collectionVariables.get('investProjectId'));",
+                  "  pm.expect(body.amount).to.eql(1000);",
+                  "  pm.expect(body.state).to.eql('PENDING');",
+                  "});",
+                  "pm.test('expires 30 minutes after creation', () => pm.expect(Date.parse(body.expiresAt) - Date.parse(body.createdAt)).to.eql(30 * 60 * 1000));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel investment",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/marketplace/investments/{{cancelInvestmentId}}/cancel",
+            "description": "Owner investor. Cancels the PENDING investment from \"Create investment for cancellation\" (send that first). 200 { state: \"CANCELLED\" }."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('escrow is CANCELLED', () => pm.expect(pm.response.json().state).to.eql('CANCELLED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create investment for commitment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{investProjectId}}\",\n  \"amount\": 1000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/marketplace/investments",
+            "description": "Investor only. Creates the investment that \"Commit investment\" locks. Before sending, picks an open project with room for LKR 1000 (seeded projects first). Saves investmentId. The PENDING reservation lasts 30 minutes."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const amount = 1000; // keep in step with the request body",
+                  "const seeded = [1, 2, 3].map((n) => '4a0e0001-0000-4000-8000-00000000000' + n);",
+                  "pm.collectionVariables.unset('investProjectId');",
+                  "pm.collectionVariables.unset('investmentId');",
+                  "pm.sendRequest(pm.variables.replaceIn('{{baseUrl}}/api/marketplace/listings'), (err, res) => {",
+                  "  if (err || res.code !== 200) return console.error('Could not load the listings', err || res.code);",
+                  "  const open = res.json().filter((p) => p.status === 'open' && p.fundingGoal - p.fundedAmount >= amount);",
+                  "  const project = open.find((p) => seeded.includes(p.projectId)) || open[0];",
+                  "  if (project) pm.collectionVariables.set('investProjectId', project.projectId);",
+                  "  else console.error('No open project has enough remaining funding. Run: npm run db:seed');",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('investmentId', body.id);",
+                  "pm.test('returns a PENDING investment', () => {",
+                  "  pm.expect(body.id).to.be.a('string');",
+                  "  pm.expect(body.projectId).to.eql(pm.collectionVariables.get('investProjectId'));",
+                  "  pm.expect(body.amount).to.eql(1000);",
+                  "  pm.expect(body.state).to.eql('PENDING');",
+                  "});",
+                  "pm.test('expires 30 minutes after creation', () => pm.expect(Date.parse(body.expiresAt) - Date.parse(body.createdAt)).to.eql(30 * 60 * 1000));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Commit investment",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/marketplace/investments/{{investmentId}}/commit",
+            "description": "Owner investor only. Commits the investment from \"Create investment for commitment\" (send that first). The project is open, so the escrow goes PENDING -> COMMITTED -> LOCKED. An investor cannot cancel it afterwards."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('escrow is LOCKED', () => pm.expect(pm.response.json().state).to.eql('LOCKED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my investments",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/marketplace/investments/mine",
+            "description": "Investor only. The logged-in investor's investments, newest first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "pm.test('response is an array', () => pm.expect(list).to.be.an('array'));",
+                  "pm.test('includes the saved investment', () => pm.expect(list.map((i) => i.id)).to.include(pm.collectionVariables.get('investmentId')));",
+                  "pm.test('the saved investment is LOCKED', () => pm.expect(list.find((i) => i.id === pm.collectionVariables.get('investmentId'))?.state).to.eql('LOCKED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get investment details",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/marketplace/investments/{{investmentId}}",
+            "description": "Owner investor or admin. The investment with its escrow transition history, oldest first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('investment ID matches', () => pm.expect(body.id).to.eql(pm.collectionVariables.get('investmentId')));",
+                  "pm.test('includes the investment fields', () => pm.expect(body).to.include.all.keys(...['id', 'investorId', 'projectId', 'amount', 'trustIndexSnapshot', 'state', 'createdAt', 'expiresAt'], 'transitions'));",
+                  "pm.test('transitions is an array', () => pm.expect(body.transitions).to.be.an('array'));",
+                  "pm.test('records COMMITTED then LOCKED', () => pm.expect(body.transitions.map((t) => t.to)).to.eql(['COMMITTED', 'LOCKED']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Restore company login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"role\": \"{{demoRole}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/users/login",
+            "description": "Logs back in as demoEmail (the company account) after the investor requests, so later company-only requests such as M4 Register project still work in Run collection."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sets the session cookie', () => pm.expect(pm.cookies.has('planttrust_session')).to.be.true);"
+                ]
+              }
+            }
+          ]
         }
-      ]
+      ],
+      "description": "Run the requests in order (after npm run db:seed). Each run of the investment workflow (Login as investor to Restore company login) creates two investments that stay in the database: one CANCELLED and one LOCKED (LKR 1000 each). The LOCKED one counts toward its project's funding and an investor cannot cancel it. Login is limited to 10 attempts per 15 minutes."
     },
     {
       "name": "M3 MCP AI",
@@ -584,7 +867,122 @@
                   "pm.test('responds 200', () => pm.response.to.have.status(200));",
                   "const body = pm.response.json();",
                   "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
-                  "pm.test('returns the projects as data', () => pm.expect(body.result.structuredContent.projects).to.be.an('array'));"
+                  "pm.test('returns the projects as data', () => pm.expect(body.result.structuredContent.projects).to.be.an('array'));",
+                  "// Saves the first open project for the get_project, get_escrow_status and get_trust_index requests.",
+                  "if (body.result.structuredContent.projects.length > 0) {",
+                  "  pm.collectionVariables.set('m3ProjectId', body.result.structuredContent.projects[0].projectId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call get_project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 3,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_project\",\n    \"arguments\": {\n      \"projectId\": \"{{m3ProjectId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the get_project tool: one project's details from M4's projectService.getById(). Drafts and completed projects are only shown to the owner company, admins and regulators; anyone else gets \"I could not find that project.\". Run \"RPC tools/call list_open_projects\" first: it saves an open project in m3ProjectId. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('returns the project', () => pm.expect(body.result.structuredContent.project.id).to.eql(pm.collectionVariables.get('m3ProjectId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call get_escrow_status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 4,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_escrow_status\",\n    \"arguments\": {\n      \"projectId\": \"{{m3ProjectId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the get_escrow_status tool: the project's funding totals (goal, raised, remaining, progress) from M2's listingService.getById(). Never single investments. Run \"RPC tools/call list_open_projects\" first: it saves an open project in m3ProjectId. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('returns the funding totals', () => pm.expect(body.result.structuredContent.escrow).to.include.keys('fundingGoal', 'fundedAmount', 'remainingAmount', 'progressPct'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "RPC tools/call get_trust_index",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 5,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_trust_index\",\n    \"arguments\": {\n      \"projectId\": \"{{m3ProjectId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/mcp-ai/rpc",
+            "description": "Runs the get_trust_index tool: the Trust Index of the project's company from M5's trustIndexService.get(). Until M5's real score exists (Sprint 3) it says \"not calculated yet\" (calculated: false, score: null). Run \"RPC tools/call list_open_projects\" first: it saves an open project in m3ProjectId. Log in first (M1 Users → Login); Postman keeps the session cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a text answer', () => pm.expect(body.result.content[0].text).to.be.a('string'));",
+                  "pm.test('says whether the score is calculated', () => pm.expect(body.result.structuredContent.trustIndex.calculated).to.be.a('boolean'));"
                 ]
               }
             }
@@ -814,6 +1212,51 @@
               }
             }
           ]
+        },
+        {
+          "name": "Check photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "projectId",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "photo",
+                  "type": "file",
+                  "src": "postman/sample-photo-inside.jpg"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/geofencing/photos/check",
+            "description": "Company only, and only for the company that owns the project: log in as the demo company first (M1 Users → Login), then send \"Register project\" so projectId is set. Uploads a geotagged JPEG (form-data: projectId and photo). The server reads the GPS position, time taken and device from the EXIF data and checks the position against the project land. The sample file postman/sample-photo-inside.jpg is tagged inside the sample project's land: expects { hasGps: true, inside: true, takenAt, device, photoHash }. If Postman cannot find the file, re-select it in the photo field. A photo with no GPS gives hasGps false and inside null. See contracts/m4-geofencing.md."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('photo is inside the land', () => {",
+                  "  pm.expect(body.hasGps).to.equal(true);",
+                  "  pm.expect(body.inside).to.equal(true);",
+                  "});",
+                  "pm.test('reads time taken and device', () => {",
+                  "  pm.expect(body.takenAt).to.be.a('string');",
+                  "  pm.expect(body.device).to.be.a('string');",
+                  "});",
+                  "pm.test('returns the photo hash', () => pm.expect(body.photoHash).to.match(/^[0-9a-f]{64}$/));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -922,6 +1365,28 @@
               }
             }
           ]
+        },
+        {
+          "name": "Recent audit events",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/audit/dashboard/events",
+            "description": "Regulator only. Returns up to 20 recent audit events with anchoring metadata."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns up to 20 events', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.be.an('array').with.lengthOf.at.most(20);",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -960,6 +1425,22 @@
     },
     {
       "key": "documentId",
+      "value": ""
+    },
+    {
+      "key": "investProjectId",
+      "value": ""
+    },
+    {
+      "key": "cancelInvestmentId",
+      "value": ""
+    },
+    {
+      "key": "investmentId",
+      "value": ""
+    },
+    {
+      "key": "m3ProjectId",
       "value": ""
     }
   ]
