@@ -165,7 +165,12 @@ describe('m1-users', () => {
 
       const me = await agent.get('/api/users/me');
       expect(me.status).toBe(200);
-      expect(me.body).toEqual({ id: userId, role: 'investor', name: 'Test Investor' });
+      expect(me.body).toEqual({
+        id: userId,
+        role: 'investor',
+        name: 'Test Investor',
+        emailVerified: false,
+      });
     });
 
     it('gives the same 401 for a wrong password and an unknown email', async () => {
@@ -237,6 +242,7 @@ describe('m1-users', () => {
         id: reg.body.id,
         role: 'company',
         name: 'Test Rep',
+        emailVerified: false,
         company: {
           companyName: 'Test Estates (Pvt) Ltd',
           registrationNumber: body.company.registrationNumber,

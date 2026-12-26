@@ -58,7 +58,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"role\": \"investor\",\n  \"name\": \"Postman Investor\",\n  \"email\": \"{{$randomEmail}}\",\n  \"password\": \"postman-pass-1\"\n}",
+              "raw": "{\n  \"role\": \"investor\",\n  \"name\": \"Postman Investor\",\n  \"email\": \"postman-{{$guid}}@planttrust.test\",\n  \"password\": \"postman-pass-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -93,7 +93,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"role\": \"company\",\n  \"name\": \"Postman Company Rep\",\n  \"email\": \"{{$randomEmail}}\",\n  \"password\": \"postman-pass-1\",\n  \"company\": {\n    \"companyName\": \"Postman Estates (Pvt) Ltd\",\n    \"registrationNumber\": \"PV-{{$randomInt}}{{$randomInt}}\",\n    \"contactEmail\": \"{{$randomEmail}}\"\n  }\n}",
+              "raw": "{\n  \"role\": \"company\",\n  \"name\": \"Postman Company Rep\",\n  \"email\": \"postman-{{$guid}}@planttrust.test\",\n  \"password\": \"postman-pass-1\",\n  \"company\": {\n    \"companyName\": \"Postman Estates (Pvt) Ltd\",\n    \"registrationNumber\": \"PV-{{$randomInt}}{{$randomInt}}\",\n    \"contactEmail\": \"postman-{{$guid}}@planttrust.test\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -215,6 +215,60 @@
           ]
         },
         {
+          "name": "Send verification code",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/users/verify-email/send",
+            "description": "Logged in as the company registered above (not verified yet). Locally the email with the 6-digit code is printed in the backend terminal. Sending again within a minute gives 429."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify email: wrong code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/verify-email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "A wrong code gives 400 with the tries left. Put the code from the terminal here to verify for real (204)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 400', () => pm.response.to.have.status(400));",
+                  "pm.test('says it is not right', () => pm.expect(pm.response.json().error.message).to.include('not right'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Login",
           "request": {
             "method": "POST",
@@ -297,6 +351,75 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('responds 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Forgot password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/password/forgot",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Always 204. Locally (no SMTP_URL) the email with the reset link is printed in the backend terminal: copy the token from the link into the resetToken variable to try Reset password for real."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset password: invalid link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/password/reset",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"not-a-real-reset-token-000000\",\n  \"newPassword\": \"new-pass-2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "A made-up token gives 400. To reset for real, put the token from the emailed link here; that changes the demo account's password."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 400', () => pm.response.to.have.status(400));",
+                  "pm.test('says the link is invalid', () => pm.expect(pm.response.json().error.message).to.include('invalid or has expired'));"
                 ]
               }
             }
