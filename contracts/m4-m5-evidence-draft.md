@@ -21,12 +21,14 @@ export type GeofenceResult = 'inside' | 'outside' | 'unresolved';
 export type EvidenceState = 'available' | 'none' | 'incomplete' | 'unavailable';
 
 export interface PhotoEvidence {
+  photoId: string; // stable, unique per submitted photo
   photoHash: string; // SHA-256, lowercase hex
-  result: GeofenceResult;
+  result: GeofenceResult; // this submission's own result
   method: 'gps' | 'manual' | null; // how the location was confirmed; null while unresolved
   checkedAt: string | null; // ISO UTC
-  duplicateOf: string | null; // photoHash of the earliest matching submission
+  duplicateOfPhotoId: string | null; // photoId of the earliest matching submission
   duplicateMatch: 'sha256' | 'dhash' | null;
+  disputed: boolean; // authenticity or location is disputed and not yet reviewed
 }
 
 export interface ReportEvidence {
@@ -99,6 +101,8 @@ failed read.
 - A company is one M1 user account, and a project's `companyId` is set at registration. There is no
   membership or transfer between companies to detect. Adding one would need a revision rule.
 - A deadline passing does **not** change a revision, so M5 schedules its own rechecks.
+- A scoring-relevant change and its project and company revision increments are committed in one
+  transaction.
 - `getCompanyEvidence` reads everything, including revisions, in one repeatable-read transaction.
 - M4 calls `requestRecalculation` after the change is saved. A failed call never undoes the save.
   M5 compares `revision` to catch missed calls.
@@ -109,14 +113,23 @@ failed read.
 - M5 excludes `draft` projects from active scoring and keeps eligible history, including
   `completed` projects.
 
-### Photos (proposed, to be agreed)
+### Photos
 
-- Duplicates are detected across all of one company's projects. M4 returns every photo and marks
-  later copies with `duplicateOf`; M5 counts each original once.
-- Exact copies use SHA-256. dHash near-duplicate detection is not built; the `'dhash'` value is
-  reserved until its threshold and ownership are agreed.
-- If matching photos have different results, M5 treats them as unresolved.
-- A resolved location check is eligible for geofencing scoring whatever the report's status.
+- Duplicates are detected across all of one company's projects, including drafts. M4 returns every
+  photo and points later copies to the earliest one with `duplicateOfPhotoId`. An original and its
+  copies form a group.
+- M5 counts each group once, if at least one of its photos belongs to an eligible project. Only the
+  eligible photos decide the group's result, so a draft original never removes active evidence.
+- If eligible photos in a group have different results, M5 treats the group as unresolved. M4 keeps
+  each photo's own result, and M5 keeps unresolved groups visible in evidence coverage.
+- When a project boundary changes, affected photos are rechecked, or marked `unresolved` until
+  they are.
+- Location checks are independent of report approval. If a report is rejected or flagged because a
+  photo's authenticity or location is disputed, M4 sets `disputed` and M5 treats that photo's group
+  as unresolved until it is reviewed. Rejection for unrelated reasons does not affect the check.
+  This needs a stored rejection reason, which does not exist yet.
+- The MVP uses SHA-256 only. `'dhash'` and `'manual'` are reserved until their implementation and
+  policies are agreed.
 
 ## Open points
 
@@ -126,4 +139,5 @@ failed read.
    review ownership and minimum evidence coverage are agreed.
 2. **Grace period.** None for the MVP, pending final policy agreement.
 3. **Manual location verification.** Who can perform it is not decided, and it is not built.
-4. **Photo rules above.** Deduplication scope, conflicts and eligibility need M5 agreement.
+4. **Disputed photos.** Who reviews them is not decided.
+5. **Recalculation trigger.** `requestRecalculation` needs approval.
