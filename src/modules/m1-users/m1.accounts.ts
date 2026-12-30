@@ -6,7 +6,8 @@ import type { Role } from '../../shared/auth';
 import { conflict, forbidden, unauthorized } from '../../shared/errors';
 import { prisma } from '../../shared/prisma';
 
-const BCRYPT_ROUNDS = 10;
+// Shared with password reset (m1.passwords.ts), so every password is hashed the same way.
+export const BCRYPT_ROUNDS = 10;
 
 // Used when the email doesn't exist, so a wrong email takes as long as a wrong password.
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
@@ -73,4 +74,46 @@ export async function loginAccount(data: LoginData): Promise<AccountResult> {
   if (user.status === 'suspended') throw forbidden('This account is suspended');
 
   return { id: user.id, role: user.role, name: user.name };
+}
+
+export type ApplicationStatus = 'pending' | 'changes_required' | 'approved' | 'rejected';
+
+export interface MeResult extends AccountResult {
+  emailVerified: boolean;
+  /** Only for company accounts. */
+  company?: {
+    companyName: string;
+    registrationNumber: string;
+    applicationStatus: ApplicationStatus;
+  };
+}
+
+/** The logged-in user for GET /me; companies also get their application status. */
+export async function getMe(userId: string): Promise<MeResult | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      role: true,
+      name: true,
+      emailVerifiedAt: true,
+      company: { select: { companyName: true, registrationNumber: true, kycStatus: true } },
+    },
+  });
+  if (!user) return null;
+  const me: MeResult = {
+    id: user.id,
+    role: user.role,
+    name: user.name,
+    emailVerified: user.emailVerifiedAt !== null,
+  };
+  if (user.company) {
+    me.company = {
+      companyName: user.company.companyName,
+      registrationNumber: user.company.registrationNumber,
+      // Stored as kycStatus; a company sees it as its application.
+      applicationStatus: user.company.kycStatus,
+    };
+  }
+  return me;
 }

@@ -38,9 +38,11 @@ model AuditTrail {
   leafIndex     Int?
   merkleBatch   MerkleBatch? @relation(fields: [merkleBatchId], references: [id], onDelete: Restrict)
 
+  xrplAttempts XrplAnchorAttempt[]
+
+  @@unique([merkleBatchId, leafIndex])
   @@index([refId])
   @@index([status])
-  @@unique([merkleBatchId, leafIndex])
   @@map("audit_trails")
 }
 
@@ -82,4 +84,47 @@ model TrustIndexComponent {
 
   @@unique([trustIndexId, name])
   @@map("trust_index_components")
+}
+
+// One row per signed blob. PostgreSQL partial indexes reserve the audit event and
+// wallet while the outcome is unresolved. See the M5 migration and persistence notes.
+enum XrplAnchorAttemptState {
+  prepared
+  submitted
+  unknown
+  validated_success
+  validated_failure
+  expired_not_applied
+}
+
+enum XrplAnchorAttemptError {
+  submission_uncertain
+  lookup_uncertain
+  validated_failure
+}
+
+model XrplAnchorAttempt {
+  id                 String                  @id @default(uuid())
+  auditTrailId       String
+  txHash             String                  @unique
+  txBlob             String
+  account            String
+  sequence           BigInt
+  searchFromLedger   BigInt
+  lastLedgerSequence BigInt
+  state              XrplAnchorAttemptState  @default(prepared)
+  nextActionAt       DateTime?               @default(now())
+  lastSubmissionAt   DateTime?
+  lastCheckedAt      DateTime?
+  resolvedAt         DateTime?
+  validatedLedger    BigInt?
+  lastError          XrplAnchorAttemptError?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  auditTrail AuditTrail @relation(fields: [auditTrailId], references: [id], onDelete: Restrict)
+
+  @@index([auditTrailId, createdAt])
+  @@index([state, nextActionAt, id])
+  @@map("xrpl_anchor_attempts")
 }

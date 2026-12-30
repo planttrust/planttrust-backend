@@ -1,6 +1,6 @@
 # Contract: m1-users
 
-**Owner:** Nimsara · **Last updated:** 2026-12-10
+**Owner:** Nimsara · **Last updated:** 2026-12-22
 
 ## User ids in other modules
 
@@ -58,13 +58,20 @@ The browser never sees the login token. M1's routes manage it as a cookie:
 
 Base path: `/api/users`
 
-| Method | Path        | Auth / role   | Request body    | Response                          |
-| ------ | ----------- | ------------- | --------------- | --------------------------------- |
-| GET    | `/health`   | none          | –               | `{ module, status }`              |
-| POST   | `/register` | none          | `RegisterInput` | `201 { id, role, name }` + cookie |
-| POST   | `/login`    | none          | `LoginInput`    | `200 { id, role, name }` + cookie |
-| POST   | `/logout`   | none          | –               | `204`                             |
-| GET    | `/me`       | `requireAuth` | –               | `{ id, role, name }`              |
+| Method | Path                 | Auth / role   | Request body                      | Response                          |
+| ------ | -------------------- | ------------- | --------------------------------- | --------------------------------- |
+| GET    | `/health`            | none          | –                                 | `{ module, status }`              |
+| POST   | `/register`          | none          | `RegisterInput`                   | `201 { id, role, name }` + cookie |
+| POST   | `/login`             | none          | `LoginInput`                      | `200 { id, role, name }` + cookie |
+| POST   | `/logout`            | none          | –                                 | `204`                             |
+| POST   | `/password/forgot`   | none          | `{ email }`                       | `204`                             |
+| POST   | `/password/reset`    | none          | `{ token, newPassword }`          | `204`                             |
+| POST   | `/verify-email/send` | `requireAuth` | –                                 | `204`                             |
+| POST   | `/verify-email`      | `requireAuth` | `{ code }`                        | `204`                             |
+| GET    | `/me`                | `requireAuth` | –                                 | `MeResult`                        |
+| POST   | `/documents`         | company       | multipart: `file`, `documentType` | `202 DocumentView`                |
+| GET    | `/documents`         | company       | –                                 | `DocumentView[]`                  |
+| GET    | `/documents/:id`     | company       | –                                 | `DocumentDetail`                  |
 
 ```ts
 interface RegisterInput {
@@ -109,8 +116,124 @@ interface LoginInput {
 
 ### `GET /me`
 
-Returns `{ id, role, name }` for the logged-in user, or `401`. The frontend's `AuthProvider` calls it to
-find out who is logged in.
+Returns the logged-in user, or `401`. The frontend's `AuthProvider` calls it to find out who is logged in.
+
+```ts
+interface MeResult {
+  id: string;
+  role: 'investor' | 'company' | 'admin' | 'regulator';
+  name: string;
+  emailVerified: boolean; // false until the 6-digit email code is entered
+  company?: {
+    // only for company accounts
+    companyName: string;
+    registrationNumber: string;
+    applicationStatus: 'pending' | 'changes_required' | 'approved' | 'rejected';
+  };
+}
+```
+
+Application status (stored as `companies.kycStatus`):
+
+- `pending`: every new company; waiting for an admin to check its documents
+- `changes_required`: the admin asked the company to fix or add something
+- `approved`: the company is verified and can register projects for funding
+- `rejected`: the company can't be accepted
+
+Until the admin review queue (Sprint 3), every company stays `pending`.
+
+### Company documents (Sprint 2)
+
+A company uploads its business registration, land deed or another supporting document. The backend
+checks it, saves it, anchors its SHA-256 hash with M5 (`DOCUMENT_UPLOADED`, refId = document id) and
+reads its text in the background.
+
+```ts
+type DocumentType = 'BUSINESS_REGISTRATION' | 'LAND_DEED' | 'OTHER';
+type DocumentStatus = 'processing' | 'read' | 'needs_review' | 'failed';
+
+interface DocumentView {
+  id: string;
+  documentType: DocumentType;
+  originalName: string; // the uploaded file name (shown only, never used as a path)
+  mimeType: 'image/jpeg' | 'image/png' | 'application/pdf';
+  sizeBytes: number;
+  fileHash: string; // SHA-256, 64 lowercase hex characters
+  status: DocumentStatus;
+  anchorId: string | null; // M5 audit trail id; null = anchoring failed and is still needed
+  uploadedAt: string; // ISO 8601
+  processedAt: string | null; // when reading finished
+}
+
+interface DocumentDetail extends DocumentView {
+  ocrText: string | null; // the text that was read
+  ocrConfidence: number | null; // 0–100 for images; null for text taken from a PDF
+}
+```
+
+**`POST /documents`** (multipart form: `file` + `documentType`)
+
+- JPEG, PNG or PDF, at most 10 MB. The first bytes of the file must match its type.
+- Answers `202` with `status: "processing"` straight away. Ask `GET /documents/:id` to see the result:
+  - `read`: at least 20 characters of text were found
+  - `needs_review`: little or no text (for example a scanned PDF); a person must check it (admin queue, Sprint 3)
+  - `failed`: the reader crashed
+- Images are read with Tesseract (English). PDFs give the text already inside them; scanned PDFs are read in Sprint 3.
+- `400 BAD_REQUEST`: no file, a type that isn't allowed, or content that doesn't match the type.
+- `400 UPLOAD_ERROR`: over 10 MB. `400 VALIDATION_ERROR`: unknown `documentType`.
+- `401` not logged in, `403` not a company, `409 CONFLICT` `"You have already uploaded this file."`
+
+**`GET /documents`**: the company's own documents, newest first, without `ocrText`.
+
+**`GET /documents/:id`**: one of the company's own documents with `ocrText` and `ocrConfidence`.
+Another company's document, or an unknown id, gives `404`.
+
+Files are stored under `UPLOAD_DIR` (default `uploads/`) with random names; the path is never returned.
+
+### Forgot / reset password (Sprint 2)
+
+**`POST /password/forgot`** `{ email }`
+
+- Always `204`, whether or not the email has an account, so it never shows who has one.
+- If an active account has this email, it gets an email with a link to
+  `<FRONTEND_URL>/reset-password?token=<token>`. The link works once and expires after 30 minutes.
+  Asking again cancels the earlier link. Suspended accounts get no email.
+- `400 VALIDATION_ERROR`: not an email. `429`: more than 5 requests to `/password/*` from one IP in 15 minutes.
+
+**`POST /password/reset`** `{ token, newPassword }`
+
+- `token` comes from the link. `newPassword` has the same rules as sign-up.
+- `204`: the password is changed and all the account's links stop working. The user then logs in;
+  no cookie is set here.
+- `400 BAD_REQUEST` `"This reset link is invalid or has expired. Ask for a new one."`: wrong, used or expired link.
+- `400 VALIDATION_ERROR`: the new password breaks a rule (the link still works).
+- Known gap: a device that was already logged in stays logged in until its cookie expires (up to 8h).
+  Fixed in Sprint 3 together with ending suspended users' sessions.
+
+Emails are sent with `src/shared/email.ts`. Without `SMTP_URL` (local development) they are only printed
+in the backend terminal, so the reset link can be copied from there.
+
+### Email verification (Sprint 2)
+
+The frontend shows a "Verify your email" screen after sign-up while `/me` says `emailVerified: false`.
+The demo accounts are already verified.
+
+**`POST /verify-email/send`** (logged in): emails a new 6-digit code, valid for 10 minutes. Also used for
+"Resend code". A new code cancels the earlier one.
+
+- `409 CONFLICT` `"Your email is already verified."`
+- `429` `"Please wait a minute before asking for another code."` (one code per minute per account)
+
+**`POST /verify-email`** (logged in) `{ code }`: sets `users.emailVerifiedAt`.
+
+- `400 VALIDATION_ERROR`: not 6 digits.
+- `400 BAD_REQUEST` `"That code is not right. N tries left."`, or `"This code has expired. Ask for a new one."`
+  (also when no code was sent).
+- `429` `"Too many wrong codes. Ask for a new one."`: after 5 wrong tries the code stops working.
+- `409 CONFLICT`: already verified.
+
+Both routes: `401` when not logged in; `429` after 10 requests to `/verify-email*` from one IP in 15 minutes.
+For now an unverified email blocks nothing in the backend; from Sprint 3 `getVerified` can require it.
 
 ### Errors
 
@@ -119,7 +242,6 @@ The per-IP limits live in `src/shared/rateLimit.ts` and are off in tests.
 
 ### Planned
 
-- Sprint 2: `POST /documents`; email verification (`POST /verify-email/send`, `POST /verify-email`).
 - Sprint 3: `POST /admin/review/:docId`; staff invitations (`POST /admin/invitations`, `POST /staff/activate`).
 - Sprint 4: `GET /certificates/:id/verify` (public).
 
@@ -129,18 +251,22 @@ Until staff invitations exist, admin and regulator accounts come from the seed.
 
 Defined in `prisma/schema/m1-users.prisma`. Other modules never read them directly.
 
-| Model      | Table       | Notes                                                                   |
-| ---------- | ----------- | ----------------------------------------------------------------------- |
-| `User`     | `users`     | every account: email (unique), bcrypt hash, name, role, status          |
-| `Investor` | `investors` | one per investor user: `kycStatus`                                      |
-| `Company`  | `companies` | one per company user: name, registration number (unique), contact email |
-| `Admin`    | `admins`    | one per admin user (review queue from Sprint 3)                         |
+| Model               | Table                 | Notes                                                                                              |
+| ------------------- | --------------------- | -------------------------------------------------------------------------------------------------- |
+| `User`              | `users`               | every account: email (unique), bcrypt hash, name, role, status                                     |
+| `Investor`          | `investors`           | one per investor user: `kycStatus`                                                                 |
+| `Company`           | `companies`           | one per company user: name, registration number (unique), contact email                            |
+| `Admin`             | `admins`              | one per admin user (review queue from Sprint 3)                                                    |
+| `CompanyDocument`   | `company_documents`   | uploaded documents: type, file hash, storage path, status, read text; one row per file per company |
+| `EmailVerification` | `email_verifications` | 6-digit codes: HMAC of the code (never the code), expiry, wrong tries, when used                   |
+| `PasswordReset`     | `password_resets`     | reset links: SHA-256 of the token (never the token), expiry, when used                             |
 
 Enums: `UserRole` (`investor`, `company`, `admin`, `regulator`), `UserStatus` (`active`, `suspended`),
-`KycStatus` (`pending`, `approved`, `rejected`).
+`KycStatus` (`pending`, `changes_required`, `approved`, `rejected`), `CompanyDocumentType` (`BUSINESS_REGISTRATION`, `LAND_DEED`,
+`OTHER`), `DocumentStatus` (`processing`, `read`, `needs_review`, `failed`).
 
-`users.emailVerifiedAt` stays empty until email verification in Sprint 2. Regulators have no profile table.
-Planned tables: `documents` (Sprint 2), `email_verifications` (Sprint 2), `staff_invitations` (Sprint 3),
+`users.emailVerifiedAt` is set by email verification. Regulators have no profile table.
+Planned tables: `staff_invitations` (Sprint 3),
 `certificates` (Sprint 4).
 
 ## Roles
@@ -157,3 +283,11 @@ Planned tables: `documents` (Sprint 2), `email_verifications` (Sprint 2), `staff
 - 2026-12-09: `getById` is real; noted the sign-up limits in bytes and lengths, the exact 409 messages,
   the per-IP rate limits (429), and that M4 already calls `getVerified`.
 - 2026-12-10: sign-up refuses common passwords such as `password123` (any capitals) with `400 VALIDATION_ERROR`.
+- 2026-12-22: company documents: `POST /documents`, `GET /documents`, `GET /documents/:id`, the
+  `company_documents` table, background reading (OCR) and `DOCUMENT_UPLOADED` anchoring.
+- 2026-12-22: `GET /me` returns `company` with `applicationStatus` for company accounts; new status
+  `changes_required`.
+- 2026-12-22: `POST /password/forgot` and `POST /password/reset`, the `password_resets` table, the shared
+  email sender and its 5-per-15-minutes limit.
+- 2026-12-22: email verification (`POST /verify-email/send`, `POST /verify-email`), the
+  `email_verifications` table, and `emailVerified` on `GET /me`.

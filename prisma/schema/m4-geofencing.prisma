@@ -94,6 +94,9 @@ model ProgressReport {
   latitude       Float? // from the photo's GPS data
   longitude      Float?
   insideBoundary Boolean? // result of the point-in-polygon check
+  photoHash      String? // SHA-256 of the photo file, lowercase hex
+  photoTakenAt   DateTime? // EXIF DateTimeOriginal (UTC)
+  photoDevice    String? // camera make and model from EXIF
   status         ReportStatus @default(pending)
   anchorId       String? // M5 receipt for PROGRESS_REPORT
   submittedAt    DateTime     @default(now())

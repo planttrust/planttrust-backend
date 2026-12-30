@@ -1,8 +1,11 @@
 // Module 2 – Investor Marketplace & Escrow
 // Owner: M2
 
+import type { Prisma } from '@prisma/client';
 import type { ProjectSummary } from '../m4-geofencing/m4.service';
 import { projectService } from '../m4-geofencing/m4.service';
+import { investmentService } from './m2.investmentService';
+import { moneyOf } from './m2.money';
 
 type M4Project = ProjectSummary & {
   status: 'open' | 'funded';
@@ -26,7 +29,12 @@ export interface Listing {
   certificateStatus: 'active' | 'revoked' | 'none';
 }
 
-function toListing(project: M4Project): Listing {
+/**
+ * `fundedAmount` is a Decimal (contract 2.1) and becomes a number only here, at the API boundary.
+ * The status is raised to 'funded' when fundedAmount >= fundingGoal, compared exactly.
+ */
+function toListing(project: M4Project, fundedAmount: Prisma.Decimal = moneyOf(0)): Listing {
+  const goal = moneyOf(project.fundingGoal);
   return {
     projectId: project.id,
     title: project.title,
@@ -34,11 +42,11 @@ function toListing(project: M4Project): Listing {
     district: project.district,
     crop: project.cropType,
     fundingGoal: project.fundingGoal,
-    fundedAmount: 0,
+    fundedAmount: fundedAmount.toNumber(),
     expectedReturn: project.expectedReturnPct,
     duration: project.durationMonths,
     photo: project.photoUrl,
-    status: project.status,
+    status: project.status === 'funded' || fundedAmount.gte(goal) ? 'funded' : 'open',
     anchorId: project.anchorId,
     trustIndex: null,
     riskRank: null,
@@ -62,7 +70,10 @@ export const listingService = {
   async list(): Promise<Listing[]> {
     const projects = await projectService.listOpen();
 
-    return projects.filter(isMarketplaceProject).map(toListing);
+    const marketplace = projects.filter(isMarketplaceProject);
+    const funded = await investmentService.fundedAmountsByProject(marketplace.map((p) => p.id));
+
+    return marketplace.map((p) => toListing(p, funded.get(p.id)));
   },
 
   /** One public marketplace listing, or null if unavailable. */
@@ -73,7 +84,8 @@ export const listingService = {
       return null;
     }
 
-    return toListing(project);
+    const funded = await investmentService.fundedAmountsByProject([project.id]);
+    return toListing(project, funded.get(project.id));
   },
 };
 

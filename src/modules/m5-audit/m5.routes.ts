@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../../shared/auth';
 import { notFoundError } from '../../shared/errors';
-import { getAuditDashboard, getAuditVerification } from './m5.service';
+import { getAuditDashboard, getAuditVerification, getRecentAuditEvents } from './m5.service';
 
 const auditHash = z
   .string()
@@ -25,4 +25,8 @@ m5Router.get('/verify/:hash', async (req, res) => {
 
 m5Router.get('/dashboard', requireAuth, requireRole('regulator'), async (_req, res) => {
   res.json(await getAuditDashboard());
+});
+
+m5Router.get('/dashboard/events', requireAuth, requireRole('regulator'), async (_req, res) => {
+  res.json(await getRecentAuditEvents());
 });

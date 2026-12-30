@@ -1,6 +1,6 @@
 # Contract: m5-audit
 
-**Owner:** Mirath · **Last updated:** 2026-12-06
+**Owner:** Mirath · **Last updated:** 2026-12-22
 
 ## Exported functions (for other modules)
 
@@ -10,7 +10,7 @@ Other modules import these only from `src/modules/m5-audit/m5.service.ts`.
 
 - **What it does:** Computes and records the SHA-256 hash of an audit event for eventual anchoring on XRPL Testnet.
 - **Called by:** M1, M2, M3 and M4.
-- **Status:** Sprint 1 persists the canonical event hash in PostgreSQL. New records are `pending` with `txHash: null`; the receipt uses the stored UUID as `anchorId`. XRPL submission starts in Sprint 2.
+- **Status:** The call persists the canonical event hash in PostgreSQL and returns without waiting for XRPL. New records start as `pending` with `txHash: null`. The worker processes both existing and new pending rows when enabled. The receipt uses the stored UUID as `anchorId`.
 - **Returns:** `{ anchorId, hash, status: 'pending' | 'anchored', txHash: string | null }`
 - **Signature:** Remains unchanged.
 
@@ -149,7 +149,7 @@ M4 sends hashes rather than raw land boundaries, documents or photographs. SHA-2
 - If XRPL anchoring fails or is temporarily unavailable, an already persisted audit event remains `pending` and is retried later.
 - Temporary XRPL failures should not cause an otherwise successful business request to fail.
 - Identical canonical hashes share a single stored row and receipt, including when delivered concurrently.
-- Hashing or database failures reject the call. XRPL retries are planned with the Sprint 2 integration.
+- Hashing or database failures reject the call. The worker retries separately. Unknown outcomes retain the existing attempt until validated evidence or proven expiry permits resolution.
 
 ### `auditService.mint(investorId: string, projectId: string, stake: number, escrowRef: string): Promise<MintReceipt>`
 
@@ -170,17 +170,18 @@ M4 sends hashes rather than raw land boundaries, documents or photographs. SHA-2
 
 Base path: `/api/audit`
 
-| Method | Path            | Auth / role | Request body | Response                 |
-| ------ | --------------- | ----------- | ------------ | ------------------------ |
-| GET    | `/health`       | None        | –            | `200 { module, status }` |
-| GET    | `/verify/:hash` | Public      | –            | `200 AuditVerification`  |
-| GET    | `/dashboard`    | Regulator   | –            | `200 DashboardSummary`   |
+| Method | Path                | Auth / role | Request body | Response                 |
+| ------ | ------------------- | ----------- | ------------ | ------------------------ |
+| GET    | `/health`           | None        | –            | `200 { module, status }` |
+| GET    | `/verify/:hash`     | Public      | –            | `200 AuditVerification`  |
+| GET    | `/dashboard`        | Regulator   | –            | `200 DashboardSummary`   |
+| GET    | `/dashboard/events` | Regulator   | –            | `200 AuditEvent[]`       |
 
 ### `GET /verify/:hash`
 
-Checks the stored PostgreSQL record by its canonical event hash. Sprint 1 verification does
-not independently verify XRPL transactions. `pending` indicates a stored event awaiting anchoring
-and `anchored` reports the status recorded in the database.
+Looks up the canonical hash in PostgreSQL and returns the stored anchoring evidence. `pending`
+indicates an event awaiting validated success. `anchored` includes the ledger metadata stored by
+the worker after validation. Use the Testnet Explorer to verify the transaction independently.
 
 ```ts
 interface AuditVerification {
@@ -195,6 +196,30 @@ interface AuditVerification {
 - `400 VALIDATION_ERROR` if `hash` is not exactly 64 lowercase hexadecimal characters.
 - `404 NOT_FOUND` if no record matches a valid hash.
 
+Pending response example:
+
+```json
+{
+  "hash": "64063cf17532539d84715dabf735851b0de27c38bcc88fd7ec99fdce9f697522",
+  "status": "pending",
+  "txHash": null,
+  "ledgerIndex": null,
+  "anchoredAt": null
+}
+```
+
+Anchored response example from the isolated Testnet smoke test:
+
+```json
+{
+  "hash": "64063cf17532539d84715dabf735851b0de27c38bcc88fd7ec99fdce9f697522",
+  "status": "anchored",
+  "txHash": "7F5844478E1857525607EA5C0AD75DA493D10F203ACD9C9105138B2008F09012",
+  "ledgerIndex": "701028",
+  "anchoredAt": "2026-12-22T12:49:20.000Z"
+}
+```
+
 ### `GET /dashboard`
 
 ```ts
@@ -207,10 +232,18 @@ interface DashboardSummary {
 
 `anchoredEvents` and `pendingAnchors` count all audit rows with their respective status, including
 `GENESIS` if present. An empty audit table gives zero for both counts. `companies` is an empty array
-in Sprint 1. Trust Index calculation is planned for Sprint 3.
+until Trust Index calculation in Sprint 3.
 
 - `401 UNAUTHORIZED` if credentials are missing or invalid.
 - `403 FORBIDDEN` if the authenticated user lacks the regulator role.
+
+### `GET /dashboard/events`
+
+Requires the regulator role. Returns up to 20 recent audit events, newest first by creation time
+and ID. Each array item has the public verification fields plus `type: string` and
+`createdAt: string` (ISO 8601). Returns an empty array when there are no events.
+Pending events have null transaction metadata. The route exposes no event payloads or reference IDs.
+The same 401 and 403 rules as the summary apply.
 
 Planned: `GET /trust-index/:companyId` (public) in Sprint 3 and `GET /proof/:hash` in Sprint 4.
 
@@ -221,6 +254,7 @@ The models are defined in `prisma/schema/m5-audit.prisma`.
 | Prisma model          | PostgreSQL table         | Purpose, constraints and relationships                                                                                                                                                                                                                                                                                                  |
 | --------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AuditTrail`          | `audit_trails`           | Stores the canonical hash, event type, reference ID, status and optional XRPL metadata. The UUID is the anchor ID. The hash is unique, and `refId` and `status` are indexed. A record can belong to one Merkle batch, and each assigned `leafIndex` is unique within that batch. The relation restricts deletion of referenced batches. |
+| `XrplAnchorAttempt`   | `xrpl_anchor_attempts`   | Stores a signed transaction and its retry and validation state. The restricted audit foreign key preserves history. Unique indexes reserve the audit event and wallet while the outcome is unresolved.                                                                                                                                  |
 | `MerkleBatch`         | `merkle_batches`         | Stores a Merkle root, leaf count, status and optional XRPL metadata. The status is indexed. One batch can contain many audit records, ordered by their leaf positions. Persisting batches is future work.                                                                                                                               |
 | `TrustIndex`          | `trust_indexes`          | Stores one current score per company. The unique `companyId` is a logical reference to M1, with no cross-module foreign key. An index can have many components.                                                                                                                                                                         |
 | `TrustIndexComponent` | `trust_index_components` | Stores each component's name, Decimal score and Decimal weight. Names are unique within a Trust Index. Components are deleted when their parent index is deleted.                                                                                                                                                                       |
@@ -245,3 +279,7 @@ anchoring metadata. `GENESIS` is reserved for internal seeding and stays outside
 - **2026-11-29:** Documented Sprint 1 audit verification and regulator dashboard responses, canonical hashing and audit persistence.
 - **2026-11-30:** Documented the M5 database tables, internal genesis seeding and future Trust Index numeric serialization.
 - **2026-12-06:** Specified fixed-scale decimal strings and ascending document hash order for `PROJECT_REGISTERED`.
+
+- **2026-12-22:** Documented asynchronous Testnet anchoring, verification examples and the regulator recent-events route.
+
+See the [XRPL worker runbook](../src/modules/m5-audit/xrpl-persistence.md) for setup, migration, verification and recovery.

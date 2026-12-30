@@ -18,6 +18,7 @@ enum UserStatus {
 
 enum KycStatus {
   pending
+  changes_required // the admin asked the company to fix or add something (set in Sprint 3)
   approved
   rejected
 }
@@ -33,9 +34,12 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
-  investor Investor?
-  company  Company?
-  admin    Admin?
+  investor  Investor?
+  company   Company?
+  admin     Admin?
+  documents      CompanyDocument[]
+  passwordResets     PasswordReset[]
+  emailVerifications EmailVerification[]
 
   @@map("users")
 }
@@ -71,4 +75,69 @@ model Admin {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("admins")
+}
+
+enum CompanyDocumentType {
+  BUSINESS_REGISTRATION
+  LAND_DEED
+  OTHER
+}
+
+enum DocumentStatus {
+  processing // just uploaded, being read
+  read // text found
+  needs_review // nothing readable found (e.g. a scanned PDF): a person must look
+  failed // reading crashed
+}
+
+// A file a company uploads (Sprint 2). Sprint 3 adds parsing and the admin review queue.
+model CompanyDocument {
+  id            String              @id @default(uuid()) // refId of M5 DOCUMENT_UPLOADED
+  userId        String // the company's user id
+  documentType  CompanyDocumentType
+  originalName  String // shown to the user only, never used as a file path
+  mimeType      String
+  sizeBytes     Int
+  storagePath   String // random name inside UPLOAD_DIR, never returned by the API
+  fileHash      String // SHA-256 of the file, lowercase hex
+  status        DocumentStatus      @default(processing)
+  ocrText       String? // the text that was read
+  ocrConfidence Float? // 0-100, how sure the reader was (images only)
+  anchorId      String? // M5 receipt; null = still needs anchoring
+  uploadedAt    DateTime            @default(now())
+  processedAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fileHash]) // the same company can't upload the same file twice
+  @@map("company_documents")
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique // SHA-256 of the token; the token itself is only in the email
+  expiresAt DateTime // 30 minutes after it was made
+  usedAt    DateTime? // set when the link is used; a used link never works again
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+model EmailVerification {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String // HMAC of the code, never the code
+  expiresAt DateTime // 10 minutes after it was made
+  attempts  Int       @default(0) // wrong tries; 5 = the code stops working
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verifications")
 }

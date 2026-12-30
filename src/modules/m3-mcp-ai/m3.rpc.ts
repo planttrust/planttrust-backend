@@ -2,6 +2,7 @@
 // See contracts/m3-mcp-ai.md. Errors are returned inside the JSON-RPC response, never thrown.
 
 import { z } from 'zod';
+import type { AuthUser } from '../../shared/auth';
 import { callTool, InvalidToolArgumentsError, listTools, UnknownToolError } from './m3.tools';
 
 export const RPC_ERRORS = {
@@ -44,7 +45,8 @@ function readId(body: unknown): RpcId {
   return typeof id === 'string' || typeof id === 'number' ? id : null;
 }
 
-export async function handleRpc(body: unknown): Promise<RpcResponse> {
+/** user is the logged-in user; tools use it to answer only what that user may see. */
+export async function handleRpc(body: unknown, user: AuthUser): Promise<RpcResponse> {
   if (Array.isArray(body)) {
     return fail(null, RPC_ERRORS.INVALID_REQUEST, 'Batch requests are not supported');
   }
@@ -75,7 +77,7 @@ export async function handleRpc(body: unknown): Promise<RpcResponse> {
             z.flattenError(call.error),
           );
         }
-        return ok(id, await callTool(call.data.name, call.data.arguments ?? {}));
+        return ok(id, await callTool(call.data.name, call.data.arguments ?? {}, user));
       }
 
       default:

@@ -1,6 +1,6 @@
 # Contract: m4-geofencing
 
-**Owner:** Yasuri · **Last updated:** 2026-11-30
+**Owner:** Yasuri · **Last updated:** 2026-12-24
 
 ## Exported functions (for other modules)
 
@@ -51,8 +51,9 @@ Base path: `/api/geofencing`
 | POST   | `/projects`      | `requireAuth`, `requireRole('company')` | `RegisterProjectInput`    | `201` `ProjectDetail`            |
 | GET    | `/projects/mine` | `requireAuth`, `requireRole('company')` | –                         | `ProjectDetail[]` (newest first) |
 | POST   | `/check`         | `requireAuth` (any role)                | `{ projectId, lat, lng }` | `{ projectId, inside }`          |
+| POST   | `/photos/check`  | `requireAuth`, `requireRole('company')` | multipart: see below      | `PhotoCheckResult`               |
 
-Planned: `POST /photos/check` (Sprint 2), progress reports (Sprint 3).
+Planned: progress reports (Sprint 3).
 
 ### Shared types
 
@@ -118,7 +119,9 @@ interface RegisterProjectInput {
 
 - every point has a valid `lat` (-90 … 90) and `lng` (-180 … 180);
 - the ring is **closed**: the last point equals the first;
-- at least **3 distinct points** (so at least 4 entries including the closing point).
+- at least **3 distinct points** (so at least 4 entries including the closing point);
+- an area of at least **0.5 ha** and at most **5,000 ha** (`MIN_AREA_HECTARES` and
+  `MAX_AREA_HECTARES`). The warning for 1,000 to 5,000 ha is shown only by the form.
 
 What happens:
 
@@ -186,6 +189,42 @@ interface ProjectDetail extends ProjectSummary {
   counts as inside.
 - `200 { projectId, inside: boolean }`, `400` for invalid coordinates, `404` if the project doesn't exist.
 
+### `POST /photos/check`: is a geotagged photo taken inside a project's land?
+
+- `multipart/form-data` with two fields: `projectId` (text) and `photo` (the file).
+- The photo must be a **JPEG** of at most 10 MB. Other file types are refused with `400`.
+- The server reads the GPS position, the time the photo was taken and the camera from the photo's
+  EXIF data, and runs the same point-in-polygon test as `POST /check` (a point on the edge counts
+  as inside). Nothing is saved yet: Sprint 3
+  progress reports will store the result.
+- Only the company that owns the project can check photos for it. Another company's project is
+  answered with `404`, the same as an unknown one.
+
+```ts
+interface PhotoCheckResult {
+  projectId: string;
+  photoHash: string; // SHA-256 of the uploaded file, 64 lowercase hex chars
+  hasGps: boolean;
+  lat: number | null; // null when the photo has no GPS position
+  lng: number | null;
+  inside: boolean | null; // null when the photo has no GPS position
+  takenAt: string | null; // ISO date-time (UTC) of the EXIF DateTimeOriginal; null if missing
+  device: string | null; // camera make and model, e.g. "Google Pixel 8"; null if missing
+}
+```
+
+`takenAt` uses the photo's `OffsetTimeOriginal` tag for the time zone. Most cameras don't write it,
+so without it the time is read as Sri Lanka time (+05:30). Time and device are returned even when
+the photo has no GPS position.
+
+- `200 PhotoCheckResult`. A photo without a GPS position is not an error: `hasGps: false`,
+  `inside: null`, so the client can ask for a different photo.
+- `400` when `projectId` or the `photo` file is missing, or the file type is not allowed;
+  `401` without a login; `403` for a non-company role;
+  `404` if the project doesn't exist or belongs to another company.
+
+`photoHash` is what Sprint 3 will send to M5 in `PROGRESS_REPORT.photoHashes`.
+
 ### Errors
 
 All errors use the shared shape `{ error: { code, message, details? } }`:
@@ -201,6 +240,10 @@ Defined in `prisma/schema/m4-geofencing.prisma`. Other modules never read them d
 | `ProjectPolygon`  | `project_polygons`  | one per project: boundary points, centroid, bounding box, area |
 | `ProjectDocument` | `project_documents` | land documents: `documentType`, `name`, `url`, `fileHash`      |
 | `ProgressReport`  | `progress_reports`  | used from Sprint 3; geotagged photo + `insideBoundary` result  |
+
+`progress_reports` also has the photo metadata columns `photoHash`, `photoTakenAt` and
+`photoDevice` (added in Sprint 2, nullable). `POST /photos/check` does not write them yet:
+Sprint 3 progress reports will.
 
 Enums: `ProjectStatus` (`draft`, `open`, `funded`, `completed`), `ProjectDocumentType` (`LAND_DEED`,
 `SURVEY_PLAN`, `OTHER`), `ReportStatus` (`pending`, `verified`, `rejected`, `flagged`).
@@ -229,3 +272,9 @@ are JSON without ids and reports have one `photoUrl`, so a Sprint 3 migration wi
   `PROJECT_REGISTERED` now sends `areaHectares` and `fundingGoal` as exact decimal strings at the
   column scale (4 and 2 decimal places), and `documentHashes` sorted ascending. `POST /projects`
   rejects a `fundingGoal` with more than 2 decimal places (`400 VALIDATION_ERROR`).
+- 2026-12-22: Sprint 2: `POST /photos/check` (company only, owner only). Reads the GPS position,
+  time taken and device from a JPEG's EXIF data and tests the position against the project
+  boundary. Migration `m4_photo_metadata` adds nullable `photoHash`, `photoTakenAt` and
+  `photoDevice` to `progress_reports`.
+- 2026-12-24: `POST /projects` refuses land under 0.5 ha or over 5,000 ha. `POST /photos/check`
+  accepts JPEG only, and answers `404` (not `403`) for another company's project.
